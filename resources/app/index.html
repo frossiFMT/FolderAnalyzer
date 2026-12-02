@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="it">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Folder Analyzer</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="core.js"></script>
+    <script defer src="filesystem-ops.js"></script>
+    <script defer src="audit-log.js"></script>
+    <script defer src="desktop-renderer.js"></script>
+    <script defer src="app.js"></script>
+</head>
+<body>
+    <main class="app-shell">
+        <header class="app-header">
+            <div class="app-header-brand">
+                <div class="app-header-mark" aria-hidden="true">
+                    <svg width="15" height="12" viewBox="0 0 20 16">
+                        <polygon points="0,16 6,16 14,0 8,0"></polygon>
+                        <polygon points="6,16 10,16 18,0 14,0" opacity="0.55"></polygon>
+                    </svg>
+                    <span>FMT</span>
+                </div>
+                <div>
+                    <p class="eyebrow">FMT · Gestione commesse</p>
+                    <h1>Folder Analyzer</h1>
+                    <p class="subtitle">Controlla, allinea e registra le strutture di cartelle rispetto al template aziendale.</p>
+                </div>
+            </div>
+            <div class="header-actions">
+                <button id="theme-toggle" class="button ghost" type="button" aria-pressed="false">Modalità scura</button>
+                <span class="prototype-badge">Dati solo locali</span>
+            </div>
+        </header>
+
+        <section id="tab-analyzer" class="tab-panel active" aria-labelledby="analyzer-heading">
+            <div class="section-heading">
+                <div>
+                    <p class="step-label">Controllo struttura</p>
+                    <h2 id="analyzer-heading">Confronta le cartelle con il template</h2>
+                    <p>Puoi scegliere una singola commessa oppure una cartella che ne contiene più di una. Nella radice della commessa vengono gestite soltanto le cartelle che iniziano con C e <strong>_C0xxx…</strong>; tutte le altre restano completamente ignorate.</p>
+                </div>
+            </div>
+
+            <div class="selection-grid">
+                <article class="selection-card">
+                    <span class="selection-number">1</span>
+                    <div class="selection-copy">
+                        <h3>Template aziendale</h3>
+                        <p>Seleziona <strong>Template</strong> oppure direttamente <strong>_C0xxx cliente generico</strong>.</p>
+                        <button id="select-template" class="button primary" type="button" aria-describedby="template-drop-hint template-status">Scegli template</button>
+                        <p id="template-drop-hint" class="drop-hint">Oppure trascina qui una cartella.</p>
+                        <p id="template-status" class="selection-status" aria-live="polite">Nessun template selezionato</p>
+                    </div>
+                </article>
+
+                <article class="selection-card">
+                    <span class="selection-number">2</span>
+                    <div class="selection-copy">
+                        <h3>Cartelle da controllare</h3>
+                        <p>Seleziona una commessa <strong>C0000</strong> o il suo contenitore.</p>
+                        <button id="select-target" class="button primary" type="button" aria-describedby="target-drop-hint target-status" disabled>Scegli cartella</button>
+                        <p id="target-drop-hint" class="drop-hint">Oppure trascina qui una cartella.</p>
+                        <p id="target-status" class="selection-status" aria-live="polite">Carica prima il template</p>
+                    </div>
+                </article>
+            </div>
+
+            <div id="analyzer-message" class="message hidden" role="status" aria-live="polite"></div>
+
+            <section id="scan-progress" class="scan-progress hidden" aria-labelledby="scan-progress-title">
+                <div class="operation-flag">ANALISI · SOLA LETTURA</div>
+                <div class="scan-progress-heading">
+                    <div>
+                        <p class="step-label">Verifica accesso e analisi</p>
+                        <strong id="scan-progress-title">In attesa</strong>
+                    </div>
+                    <span id="scan-progress-elapsed" class="scan-progress-elapsed">0 s</span>
+                </div>
+                <div id="scan-progress-track" class="scan-progress-track" role="progressbar" aria-label="Analisi cartella" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="In attesa">
+                    <div id="scan-progress-value" class="scan-progress-value"></div>
+                </div>
+                <div class="progress-primary">
+                    <span>Commessa attiva</span>
+                    <strong id="scan-progress-current">—</strong>
+                </div>
+                <div class="scan-progress-stats" aria-live="polite">
+                    <span>Totale <strong id="scan-progress-total">0</strong></span>
+                    <span>Completate <strong id="scan-progress-completed">0</strong></span>
+                    <span>Fallite <strong id="scan-progress-failed">0</strong></span>
+                    <span>ETA: <strong id="scan-progress-eta">da calcolare</strong></span>
+                </div>
+                <p class="progress-activity-label">Attività e percorso</p>
+                <p id="scan-progress-status" class="scan-progress-status">Seleziona una cartella per iniziare.</p>
+                <details class="scan-debug-details">
+                    <summary>Dettagli diagnostici</summary>
+                    <pre id="scan-progress-debug">Nessuna analisi eseguita.</pre>
+                </details>
+            </section>
+
+            <section id="alignment-progress" class="scan-progress alignment-progress hidden" aria-labelledby="alignment-progress-title">
+                <div class="operation-flag">ALLINEAMENTO · MODIFICHE CONTROLLATE</div>
+                <div class="scan-progress-heading">
+                    <div>
+                        <p class="step-label">Allineamento e verifica</p>
+                        <strong id="alignment-progress-title">In attesa</strong>
+                    </div>
+                    <span id="alignment-progress-elapsed" class="scan-progress-elapsed">0 s</span>
+                </div>
+                <div id="alignment-progress-track" class="scan-progress-track" role="progressbar" aria-label="Avanzamento allineamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="In attesa">
+                    <div id="alignment-progress-value" class="scan-progress-value"></div>
+                </div>
+                <div class="progress-primary">
+                    <span>Commessa attiva</span>
+                    <strong id="alignment-progress-current">In attesa</strong>
+                </div>
+                <div class="scan-progress-stats" aria-live="polite">
+                    <span>Totale <strong id="alignment-progress-total">0</strong></span>
+                    <span>Completate <strong id="alignment-progress-completed">0</strong></span>
+                    <span>Fallite <strong id="alignment-progress-failed">0</strong></span>
+                    <span>ETA: <strong id="alignment-progress-eta">da calcolare</strong></span>
+                </div>
+                <p class="progress-activity-label">Attività e percorso</p>
+                <p id="alignment-progress-status" class="scan-progress-status">In attesa. Avvia un allineamento per visualizzare l'avanzamento.</p>
+                <details class="scan-debug-details">
+                    <summary>Dettagli diagnostici allineamento</summary>
+                    <pre id="alignment-progress-debug">Nessun allineamento eseguito.</pre>
+                </details>
+            </section>
+
+            <section id="jobs-section" class="panel hidden" aria-labelledby="jobs-title">
+                <div class="panel-heading">
+                    <div>
+                        <p class="step-label">Commesse rilevate</p>
+                        <h3 id="jobs-title">Scegli il dettaglio da visualizzare</h3>
+                    </div>
+                    <span id="jobs-count" class="count-pill">0</span>
+                </div>
+                <div id="jobs-list" class="jobs-list"></div>
+            </section>
+
+            <section id="aggregate-section" class="panel hidden" aria-labelledby="aggregate-title">
+                <div class="panel-heading compact">
+                    <div>
+                        <h3 id="aggregate-title">Vista aggregata su tutte le commesse</h3>
+                        <p>Confronta la conformità di tutte le commesse di questa sessione. Clic su una riga per aprirne il dettaglio.</p>
+                    </div>
+                </div>
+                <div class="table-scroll">
+                    <table class="data-table">
+                        <thead><tr><th>Commessa</th><th>Conformità</th><th>Conformi</th><th>Mancanti</th><th>Extra</th><th>Rinomina</th><th>Avvisi file</th></tr></thead>
+                        <tbody id="aggregate-rows"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="analysis-section" class="hidden" aria-labelledby="analysis-title">
+                <div class="analysis-title-row">
+                    <div>
+                        <p class="step-label">Risultato</p>
+                        <h2 id="analysis-title">Dettaglio commessa</h2>
+                    </div>
+                    <div class="action-row">
+                        <button id="cancel-operation" class="button secondary" type="button" disabled>Annulla operazione</button>
+                        <button id="analyze-all-folders" class="button secondary" type="button" disabled>Analizza tutte</button>
+                        <button id="export-report" class="button secondary hidden" type="button" disabled aria-hidden="true">Salva report TXT</button>
+                        <button id="align-folders" class="button success" type="button">Allinea struttura</button>
+                        <button id="align-all-folders" class="button success" type="button" disabled>Allinea tutte le commesse</button>
+                    </div>
+                </div>
+                <p class="action-help"><strong>Analizza tutte</strong> esegue un controllo in sola lettura. <strong>Allinea</strong> crea, rinomina o unisce cartelle quando l'operazione è sicura.</p>
+
+                <div class="metrics-grid" aria-label="Riepilogo conformità">
+                    <article class="metric-card metric-score">
+                        <span>Conformità</span>
+                        <strong id="metric-score">0%</strong>
+                        <div id="metric-progress-track" class="progress-track" role="progressbar" aria-label="Conformità struttura" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="metric-progress" class="progress-value"></div></div>
+                    </article>
+                    <article class="metric-card"><span>Conformi</span><strong id="metric-match">0</strong></article>
+                    <article class="metric-card warning"><span>Mancanti</span><strong id="metric-missing">0</strong></article>
+                    <article class="metric-card danger"><span>Extra</span><strong id="metric-extra">0</strong></article>
+                    <article class="metric-card rename"><span>Da rinominare</span><strong id="metric-rename">0</strong></article>
+                    <article class="metric-card warning"><span>Avvisi file</span><strong id="metric-content-warning">0</strong></article>
+                </div>
+
+                <div id="machine-folders-panel" class="panel machine-folders-panel hidden">
+                    <div class="panel-heading compact">
+                        <div>
+                            <h3>Cartelle macchina</h3>
+                            <p>Rinomina proposta e cartelle figlio mancanti per ogni cartella macchina (Cdddd-dd), rispetto al nome della commessa.</p>
+                        </div>
+                        <span id="machine-folders-count" class="machine-folders-count">0 con anomalie</span>
+                    </div>
+                    <div id="machine-folders-list" class="machine-folders-list"></div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-heading compact">
+                        <div>
+                            <h3>Anomalie e struttura</h3>
+                            <p>Gli elementi extra richiedono una verifica manuale. Il registro audit include tutte le operazioni; per una commessa singola viene salvato nella radice della commessa.</p>
+                        </div>
+                        <div id="analysis-filters" class="filter-row" role="group" aria-label="Filtra risultato">
+                            <button class="filter-button active" data-filter="issues" type="button" aria-pressed="true">Solo anomalie</button>
+                            <button class="filter-button" data-filter="all" type="button" aria-pressed="false">Tutto</button>
+                            <button class="filter-button" data-filter="missing" type="button" aria-pressed="false">Mancanti</button>
+                            <button class="filter-button" data-filter="extra" type="button" aria-pressed="false">Extra</button>
+                            <button class="filter-button" data-filter="content-warning" type="button" aria-pressed="false">Avvisi file</button>
+                            <input type="search" id="analysis-search" class="search-input" placeholder="Cerca per nome o percorso…" aria-label="Cerca nella tabella per nome o percorso">
+                        </div>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data-table">
+                            <thead><tr><th>Stato</th><th>Percorso rilevato</th><th>Dettaglio</th><th>Azioni</th></tr></thead>
+                            <tbody id="analysis-rows"></tbody>
+                        </table>
+                    </div>
+                    <details id="ignored-extras-panel" class="ignored-extras hidden">
+                        <summary>Extra ignorati (<span id="ignored-extras-count">0</span>)</summary>
+                        <ul id="ignored-extras-list" class="ignored-extras-list"></ul>
+                    </details>
+                </div>
+            </section>
+        </section>
+
+        <div id="align-preview" class="align-preview hidden" role="dialog" aria-modal="true" aria-labelledby="align-preview-title">
+            <div class="align-preview-card">
+                <h3 id="align-preview-title">Conferma allineamento</h3>
+                <p class="align-preview-intro">Queste modifiche verranno applicate alla struttura reale delle cartelle. Verifica l’elenco prima di confermare.</p>
+                <div id="align-preview-body" class="align-preview-body"></div>
+                <div class="align-preview-actions">
+                    <button id="align-preview-cancel" class="button secondary" type="button">Annulla</button>
+                    <button id="align-preview-confirm" class="button success" type="button">Conferma e allinea</button>
+                </div>
+            </div>
+        </div>
+    </main>
+</body>
+</html>

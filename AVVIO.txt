@@ -1,0 +1,28 @@
+FOLDERANALYZER BUILD 6
+
+Requisiti
+
+- Windows 10 o Windows 11 a 64 bit.
+- Un volume NTFS locale oppure una condivisione che supporta le primitive atomiche richieste.
+
+Avvio
+
+1. Estrai tutta la cartella FolderAnalyzer.
+2. Avvia FolderAnalyzer.exe.
+3. Seleziona il template e la radice delle commesse.
+
+Consulta GUIDA.md per selezione, analisi, allineamento e risoluzione dei problemi.
+SPECIFICA_FUNZIONALE.md descrive capacità native, recupero e limiti.
+
+Sicurezza
+
+FolderAnalyzer verifica le capacità del file system prima dell'allineamento.
+Se la verifica non riesce, l'app interrompe l'operazione prima della prima modifica.
+Non spostare singoli file fuori dalla cartella del programma.
+
+Verifica SMB
+
+Apri PowerShell nella cartella del programma.
+Esegui `powershell -NoProfile -ExecutionPolicy Bypass -File Verifica-SMB.ps1 -Percorso "\\server\condivisione"`.
+La procedura è in sola lettura e non modifica la condivisione.
+La Build non è stata collaudata su una condivisione SMB reale.
