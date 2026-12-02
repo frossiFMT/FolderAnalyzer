@@ -55,6 +55,13 @@ class RootRegistry {
         return Object.freeze({ ...entry });
     }
 
+    /** Removes one selection and releases its native root (used before renaming that folder). */
+    async detach(selectionId, owner = {}) {
+        this.resolveInternal(selectionId, owner);
+        const target = this.#entries.get(String(selectionId));
+        await this.#remove(entry => entry === target);
+    }
+
     async invalidateOwner({ windowId, senderId }) {
         const owner = this.#owner(windowId, senderId);
         for (const role of ROLES) { const key=this.#generationKey(owner,role); this.#generations.set(key,(this.#generations.get(key)||0)+1); }

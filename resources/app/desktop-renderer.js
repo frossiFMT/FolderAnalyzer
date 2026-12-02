@@ -455,11 +455,21 @@
             try {
                 var result = await api.manualAction({ jobId: job.jobId, manualAction: 'rename-entry', folderRelative: folderRelative });
                 finishProgress('alignment', result);
+                // Renaming the selected job folder itself: the app re-registers it under its new
+                // name and hands back the new selection, so the next analysis uses it directly.
+                var ns = result && result.newSelection;
+                if (ns && typeof ns.selectionId === 'string' && typeof ns.displayName === 'string' && ns.role === 'target') {
+                    state.selections.target = { selectionId: ns.selectionId, displayName: ns.displayName, role: 'target' }; state.analysis = null; state.canAlign = false;
+                    text(byId('target-status'), ns.displayName);
+                } else if (result && folderRelative === '' && Object.prototype.hasOwnProperty.call(result, 'newSelection')) {
+                    state.selections.target = null; state.analysis = null; state.canAlign = false; text(byId('target-status'), 'Nessuna cartella selezionata');
+                }
                 outcome = Number(result && result.failed) ? { ok: false, text: errorMessage({ code: failureCode(result) }) + ' (codice ' + failureCode(result) + ')' } : { ok: true };
             } catch (error) { outcome = { ok: false, text: errorMessage(error) + ' [' + String(error && error.message || '').slice(-120) + ']' }; }
             finally { if (generation === state.generation) { state.active = null; lock(false); } }
-            if (outcome.ok) await run('analysis');
-            await showOutcome(outcome.ok ? 'Rinomina completata' : 'Rinomina non riuscita', [outcome.ok ? 'Nuovo nome: “' + newName + '”' : outcome.text]);
+            if (outcome.ok && ready()) await run('analysis');
+            if (!ready()) outcome.text = (outcome.text ? outcome.text + ' ' : '') + 'Seleziona di nuovo la cartella della commessa.';
+            await showOutcome(outcome.ok ? 'Rinomina completata' : 'Rinomina non riuscita', [outcome.ok ? 'Nuovo nome: “' + newName + '”' + (outcome.text ? ' — ' + outcome.text : '') : outcome.text]);
             message(outcome.ok ? 'success' : 'error', outcome.ok ? 'Cartella rinominata in “' + newName + '”.' : 'Rinomina non riuscita: ' + outcome.text);
         }
         async function runDeleteSelected() {

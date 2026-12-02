@@ -162,7 +162,9 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
    const newName=typeof folderEntry.renameTo==='string'&&folderEntry.renameTo?folderEntry.renameTo:folderEntry.expectedName;
    if(typeof newName!=='string'||!SEGMENT.test(newName))throw coded('STALE_ANALYSIS_SESSION');
    if(q.folderRelative===''){
-    if(session.mode!=='container')throw coded('ROOT_RENAME_REQUIRES_CONTAINER');
+    // In 'single' mode the job folder IS the selected target root: it is renamed below by
+    // releasing the selection, renaming the folder and registering it again under the new name.
+    if(session.mode!=='container'&&(typeof registry.detach!=='function'||typeof adapter.probeRoot!=='function'))throw coded('ROOT_RENAME_REQUIRES_CONTAINER');
     renameSource=job.displayName;renameTarget=newName;
    }else{
     renameSource=q.folderRelative;
@@ -237,6 +239,38 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
     try{diagnosticLog({ts:new Date().toISOString(),mode:'manual-action-summary',manualAction:'delete',jobId:q.jobId,extraRelative:q.extraRelative,deleted:true})}catch{}
     progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:1,active:null,completed:1,failed:0,conflicts:0,remaining:0,activity:'Eliminazione completata'});
     return freeze({total:1,completed:1,failed:0,conflicts:0,remaining:0,status:'completed',active:null,current:null,jobs:[{name:job.displayName,ok:true,manual:[],conflicts:0}],mode:'alignment'});
+   }
+   if(q.manualAction==='rename-entry'&&q.folderRelative===''&&session.mode!=='container'){
+    progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:1,active:renameSource,completed:0,failed:0,conflicts:0,remaining:1,activity:`Rinomina di ${renameSource}`});
+    const live=await adapter.operation('queryIdentity',target.nativeToken,{});
+    if(!live||live.identity!==job.targetTree.identity)throw coded('SOURCE_IDENTITY_MISMATCH');
+    const oldPath=path.win32.resolve(target.rootPath).replace(/\\+$/,'');
+    const parent=path.win32.dirname(oldPath);
+    if(!parent||parent===oldPath)throw coded('INVALID_REQUEST');
+    const sourceName=path.win32.basename(oldPath);
+    const newPath=path.win32.join(parent,renameTarget);
+    if(sourceName===renameTarget)throw coded('STALE_ANALYSIS_SESSION');
+    const caseOnly=sourceName.toLocaleLowerCase('en-US')===renameTarget.toLocaleLowerCase('en-US');
+    const exists=async p=>{try{await fs.lstat(p);return true}catch(error){if(error&&error.code==='ENOENT')return false;throw error}};
+    if(!caseOnly&&await exists(newPath))throw coded('DESTINATION_EXISTS');
+    if((await fs.lstat(oldPath)).isSymbolicLink())throw coded('REPARSE_POINT_REJECTED');
+    await registry.detach(session.targetSelectionId,{...owner,role:'target'});
+    let finalPath=oldPath,renameError=null;
+    try{
+     if(caseOnly){
+      const temporary=`${oldPath}.~rinomina`;
+      if(await exists(temporary))throw coded('DESTINATION_EXISTS');
+      await fs.rename(oldPath,temporary);
+      try{await fs.rename(temporary,newPath)}catch(error){await fs.rename(temporary,oldPath).catch(()=>{});throw error}
+     }else await fs.rename(oldPath,newPath);
+     finalPath=newPath;
+    }catch(error){renameError=error}
+    let selection=null;
+    try{const nativeToken=await adapter.probeRoot(finalPath);selection=await registry.register({rootPath:finalPath,nativeToken,role:'target',windowId:owner.windowId,senderId:owner.senderId})}catch{}
+    const failCode=renameError?publicErrorCode(renameError):null;
+    try{diagnosticLog({ts:new Date().toISOString(),mode:'manual-action-summary',manualAction:'rename-root-single',jobId:q.jobId,from:renameSource,to:renameTarget,ok:!renameError,code:failCode,message:renameError&&renameError.message||null,reselected:!!selection})}catch{}
+    progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:1,active:null,completed:renameError?0:1,failed:renameError?1:0,conflicts:0,remaining:0,activity:renameError?'Rinomina non riuscita':'Rinomina completata'});
+    return freeze({total:1,completed:renameError?0:1,failed:renameError?1:0,conflicts:0,remaining:0,status:renameError?'failed':'completed',active:null,current:null,jobs:[{name:renameTarget,ok:!renameError,code:failCode,manual:[],conflicts:0}],mode:'alignment',newSelection:selection?{selectionId:selection.selectionId,displayName:selection.displayName,role:'target'}:null});
    }
    const compiler=new AuthoritativeCompilerClass({adapter,resolveTarget:async(id,ownerId)=>{if(ownerId!==session.plan.provenance.ownerId)throw coded('SELECTION_OWNER_MISMATCH');return registry.resolveInternal(id,{...owner,role:'target'})},probeCapability:token=>adapter.probeRootToken(token)});
    const at=value=>relativeRoot?`${relativeRoot}\\${value}`:value;
