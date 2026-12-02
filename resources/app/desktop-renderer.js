@@ -30,6 +30,13 @@
             ACCESS_DENIED: 'Windows non consente l’accesso richiesto. Verifica i permessi e riprova.',
             ATOMIC_CAPABILITY_UNAVAILABLE: 'La radice non offre le primitive atomiche no-replace richieste. Allineamento interrotto senza modifiche.',
             UNSAFE_ENTRY_NAME: 'Una cartella o un file nella struttura ha un nome che Windows non gestisce in modo sicuro: termina con uno spazio o un punto, oppure è un nome riservato (CON, PRN, AUX, NUL, COM1-9, LPT1-9). Individua e rinomina l’elemento nel percorso reale, poi ripeti l’analisi.',
+            ROOT_RENAME_REQUIRES_CONTAINER: 'La cartella della commessa è quella selezionata: per rinominarla seleziona come destinazione la cartella che la contiene, oppure rinominala in Esplora risorse.',
+            SOURCE_IDENTITY_MISMATCH: 'La cartella è cambiata dopo l’analisi. Esegui di nuovo l’analisi.',
+            REPARSE_POINT_REJECTED: 'Collegamenti e junction non vengono eliminati per sicurezza.',
+            EBUSY: 'Un file è in uso da un altro programma. Chiudilo e riprova.',
+            EPERM: 'Permessi insufficienti o file in uso: elemento non eliminato.',
+            EACCES: 'Accesso negato: elemento non eliminato.',
+            ENOTEMPTY: 'La cartella non è stata svuotata completamente (file in uso?).',
             STALE_ANALYSIS_SESSION: 'Le selezioni sono cambiate. Esegui di nuovo l’analisi prima dell’allineamento.',
             STALE_JOB_SELECTION: 'Questa commessa non può essere allineata: durante l’analisi la verifica di identità delle sue cartelle non è riuscita (probabile anomalia del componente nativo). Il confronto è comunque disponibile; le altre commesse non sono influenzate.',
             IPC_SHUTTING_DOWN: 'L’applicazione si sta chiudendo. La richiesta non può iniziare.',
@@ -345,9 +352,34 @@
         }
         function appendActionsCell(row, job, entry) {
             var cell = appendCell(row, 'Azioni', '', 'actions-cell');
+            // "Rinomina": any rename-suggested row of this table (machine folders without the
+            // hyphen keep their own button in the "Cartelle macchina" panel). The new name is
+            // re-derived server-side from the analysis; here it's only shown for confirmation.
+            if (job && entry.status === 'rename-suggested' && entry.role !== 'subjob-manual-rename' && typeof api.manualAction === 'function') {
+                var newName = entry.renameTo || entry.expectedName, oldName = entry.actualName || entry.name;
+                if (newName && newName !== oldName) {
+                    var renameButton = doc.createElement('button'); renameButton.type = 'button'; renameButton.className = 'button tiny secondary'; text(renameButton, 'Rinomina');
+                    renameButton.title = 'Rinomina in “' + newName + '”';
+                    renameButton.addEventListener('click', async function () {
+                        var ok = await showActionConfirm({ title: 'Conferma rinomina', intro: 'La cartella verrà rinominata sul disco.', items: ['“' + oldName + '”  →  “' + newName + '”'], confirmLabel: 'Rinomina', danger: false });
+                        if (!ok) return;
+                        var res = await runManualAction(job, 'rename-entry', { folderRelative: (entry.actualPathSegments || []).join('\\') });
+                        if (res) await run('analysis');
+                    });
+                    cell.appendChild(renameButton);
+                }
+                return cell;
+            }
             if (!job || entry.status !== 'extra') return cell;
             if (isNestedExtra(entry, job.entries)) { var note = doc.createElement('span'); note.className = 'actions-note'; text(note, 'Incluso nella cartella superiore'); cell.appendChild(note); return cell; }
             var extraRelative = extraRelativeOf(entry);
+            if (typeof api.manualAction === 'function') {
+                var selection = selectedExtrasFor(job);
+                var checkLabel = doc.createElement('label'); checkLabel.className = 'select-extra'; checkLabel.title = 'Seleziona per “Elimina selezionati”';
+                var checkbox = doc.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = !!selection[extraRelative]; checkbox.setAttribute('aria-label', 'Seleziona ' + extraRelative);
+                checkbox.addEventListener('change', function () { if (checkbox.checked) selection[extraRelative] = true; else delete selection[extraRelative]; renderBulkBar(job); });
+                checkLabel.appendChild(checkbox); cell.appendChild(checkLabel);
+            }
             var missingEntries = (job.entries || []).filter(function (e) { return e.status === 'missing'; });
             if (typeof api.manualAction === 'function') {
                 if (missingEntries.length) {
@@ -370,6 +402,71 @@
             }
             return cell;
         }
+        // ---- Selezione multipla + "Elimina selezionati" (eliminazione definitiva) ----
+        function selectedExtrasFor(job) {
+            if (!state.selectedExtras) state.selectedExtras = {};
+            if (!state.selectedExtras[job.jobId]) state.selectedExtras[job.jobId] = {};
+            return state.selectedExtras[job.jobId];
+        }
+        function selectableExtras(job) {
+            return ((job && job.entries) || []).filter(function (e) { return e.status === 'extra' && !isNestedExtra(e, job.entries); }).map(extraRelativeOf).filter(Boolean);
+        }
+        function activeJob() { return state.analysis && (state.analysis.jobs || [])[state.activeJobIndex]; }
+        function renderBulkBar(job) {
+            var bar = byId('bulk-delete-bar'); if (!bar) return;
+            if (!job || typeof api.manualAction !== 'function') { hidden(bar, true); return; }
+            var available = selectableExtras(job), selection = selectedExtrasFor(job);
+            Object.keys(selection).forEach(function (key) { if (available.indexOf(key) < 0) delete selection[key]; });
+            var count = Object.keys(selection).length;
+            hidden(bar, available.length === 0);
+            var button = byId('delete-selected'); if (button) { text(button, count ? 'Elimina selezionati (' + count + ')' : 'Elimina selezionati'); button.disabled = !count || !!state.active; }
+            var all = byId('select-all-extras'); if (all) { all.checked = count > 0 && count === available.length; all.indeterminate = count > 0 && count < available.length; all.disabled = !!state.active; }
+        }
+        function showActionConfirm(options) {
+            return new Promise(function (resolve) {
+                var overlay = byId('action-confirm'), body = byId('action-confirm-body'), okBtn = byId('action-confirm-ok'), cancelBtn = byId('action-confirm-cancel');
+                if (!overlay || !body || !okBtn || !cancelBtn) { resolve(false); return; }
+                text(byId('action-confirm-title'), options.title || 'Conferma'); text(byId('action-confirm-intro'), options.intro || '');
+                text(okBtn, options.confirmLabel || 'Conferma'); okBtn.className = 'button ' + (options.danger ? 'danger' : 'success');
+                while (body.firstChild) body.removeChild(body.firstChild);
+                var list = doc.createElement('ul'); list.className = 'align-preview-list';
+                (options.items || []).slice(0, 30).forEach(function (item) { var li = doc.createElement('li'); text(li, item); list.appendChild(li); });
+                if ((options.items || []).length > 30) { var more = doc.createElement('li'); more.className = 'align-preview-more'; text(more, '+ altri ' + (options.items.length - 30) + ' elementi…'); list.appendChild(more); }
+                body.appendChild(list);
+                hidden(overlay, false);
+                function finish(result) { hidden(overlay, true); okBtn.removeEventListener('click', onOk); cancelBtn.removeEventListener('click', onCancel); doc.removeEventListener('keydown', onKeydown); resolve(result); }
+                function onOk() { finish(true); }
+                function onCancel() { finish(false); }
+                function onKeydown(event) { if (event.key === 'Escape') finish(false); }
+                okBtn.addEventListener('click', onOk); cancelBtn.addEventListener('click', onCancel); doc.addEventListener('keydown', onKeydown);
+                if (typeof cancelBtn.focus === 'function') cancelBtn.focus();
+            });
+        }
+        async function runDeleteSelected() {
+            var job = activeJob();
+            if (!job || !ready() || state.active || typeof api.manualAction !== 'function') return null;
+            var items = Object.keys(selectedExtrasFor(job)).sort(function (a, b) { return a.localeCompare(b, 'it-IT'); });
+            if (!items.length) return null;
+            var ok = await showActionConfirm({ title: 'Eliminazione definitiva', intro: 'Stai per eliminare ' + items.length + (items.length === 1 ? ' elemento' : ' elementi') + ' con tutto il loro contenuto. Non passano dal Cestino e non si possono recuperare.', items: items, confirmLabel: 'Elimina definitivamente', danger: true });
+            if (!ok) { message('info', 'Eliminazione annullata: nessuna modifica applicata.'); return null; }
+            var generation = ++state.generation; state.active = 'alignment'; state.startedAt = now(); lock(true); renderBulkBar(job);
+            message('info', 'Eliminazione in corso…');
+            var done = 0, failures = [];
+            try {
+                for (var i = 0; i < items.length; i++) {
+                    if (generation !== state.generation) return null;
+                    try {
+                        var result = await api.manualAction({ jobId: job.jobId, manualAction: 'delete', extraRelative: items[i], missingRelative: null });
+                        if (result && Number(result.failed)) failures.push(items[i]);
+                        else { done++; delete selectedExtrasFor(job)[items[i]]; }
+                    } catch (error) { failures.push(items[i] + ' (' + errorMessage(error) + ')'); }
+                }
+                finishProgress('alignment', { total: items.length, completed: done, failed: failures.length, conflicts: 0, status: failures.length ? 'failed' : 'completed' });
+            } finally { if (generation === state.generation) { state.active = null; lock(false); } }
+            await run('analysis');
+            message(failures.length ? 'warning' : 'success', failures.length ? ('Eliminati ' + done + ' su ' + items.length + '. Non eliminati: ' + failures.join('; ')) : ('Eliminat' + (done === 1 ? 'o 1 elemento.' : 'i ' + done + ' elementi.')));
+            return { done: done, failed: failures.length };
+        }
         function renderSelectedJob(report) {
             var job = (report.jobs || [])[state.activeJobIndex], metrics = job && job.metrics || {}, score = job ? jobScore(job) : 100;
             text(byId('analysis-title'), job ? job.rootName : 'Dettaglio commessa'); text(byId('metric-score'), score + '%'); text(byId('metric-match'), Number(metrics.match) || 0);
@@ -387,6 +484,7 @@
             var body = byId('analysis-rows'); if (body) { while (body.firstChild) body.removeChild(body.firstChild); visibleEntries.forEach(function (entry) { var row = doc.createElement('tr'), status = doc.createElement('span'); status.className = 'status-badge status-' + String(entry.status || 'unknown'); text(status, entry.status || '—'); var statusCell = appendCell(row, 'Stato', '', 'status-cell'); statusCell.appendChild(status); appendCell(row, 'Percorso rilevato', entryPath(job, entry, 'single'), 'path-cell'); appendCell(row, 'Dettaglio', entryDetail(entry), 'detail-cell'); appendActionsCell(row, job, entry); if (isOpenableEntry(entry) && typeof api.openFolder === 'function') { row.classList.add('row-openable'); row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('title', 'Apri questa cartella in Esplora risorse'); var openRow = function (event) { if (event.target && event.target.closest && event.target.closest('.actions-cell')) return; runOpenFolder(job, entry); }; row.addEventListener('click', openRow); row.addEventListener('keydown', function (event) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openRow(event); } }); } body.appendChild(row); }); if (!body.firstChild) { var empty = doc.createElement('tr'); appendCell(empty, '', allEntries.length ? 'Nessun elemento corrisponde al filtro o alla ricerca correnti.' : 'Nessuna anomalia rilevata.', 'empty-state').setAttribute('colspan', '4'); body.appendChild(empty); } }
             renderMachineFolders(job);
             refreshIgnoredList(job);
+            renderBulkBar(job);
         }
         function renderJobs(report) {
             var list = byId('jobs-list'); if (!list) return; while (list.firstChild) list.removeChild(list.firstChild);
@@ -558,6 +656,14 @@
                     Array.prototype.forEach.call(doc.querySelectorAll('.filter-button'), function (other) { var active = other === button; other.classList.toggle('active', active); other.setAttribute('aria-pressed', String(active)); });
                     if (state.analysis) renderSelectedJob(state.analysis);
                 });
+            });
+            var deleteSelected = byId('delete-selected'); if (deleteSelected) deleteSelected.addEventListener('click', function () { return runDeleteSelected(); });
+            var selectAll = byId('select-all-extras'); if (selectAll) selectAll.addEventListener('change', function () {
+                var job = activeJob(); if (!job) return;
+                var selection = selectedExtrasFor(job);
+                Object.keys(selection).forEach(function (key) { delete selection[key]; });
+                if (selectAll.checked) selectableExtras(job).forEach(function (key) { selection[key] = true; });
+                if (state.analysis) renderSelectedJob(state.analysis);
             });
             var search = byId('analysis-search'); if (search) search.addEventListener('input', function () { state.search = search.value || ''; if (state.analysis) renderSelectedJob(state.analysis); });
             state.unsubscribe = api.subscribeProgress(function (progress) { if (publicSafe(progress)) renderProgress(progress); }); lock(false); return true;

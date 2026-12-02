@@ -112,9 +112,9 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
   exact(q,['nonce','jobId','manualAction','extraRelative','missingRelative','folderRelative','oldName','targetName']);
   identifier(q.nonce,'INVALID_NONCE');
   if(!/^j-[a-f0-9]{24}$/.test(q.jobId))throw coded('INVALID_REQUEST');
-  if(!['pair','trash','rename-folder','rename-file'].includes(q.manualAction))throw coded('INVALID_REQUEST');
+  if(!['pair','trash','delete','rename-folder','rename-entry','rename-file'].includes(q.manualAction))throw coded('INVALID_REQUEST');
 
-  const isExtraAction=q.manualAction==='pair'||q.manualAction==='trash';
+  const isExtraAction=q.manualAction==='pair'||q.manualAction==='trash'||q.manualAction==='delete';
   if(isExtraAction){
    if(!looksLikeRelativePath(q.extraRelative))throw coded('INVALID_REQUEST');
    if(q.manualAction==='pair'){if(!looksLikeRelativePath(q.missingRelative))throw coded('INVALID_REQUEST');}
@@ -122,8 +122,10 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
    if(q.folderRelative!=null||q.oldName!=null||q.targetName!=null)throw coded('INVALID_REQUEST');
   }else{
    if(q.extraRelative!=null||q.missingRelative!=null)throw coded('INVALID_REQUEST');
-   if(!looksLikeRelativePath(q.folderRelative)||q.folderRelative.split('\\').some(part=>!SEGMENT.test(part)))throw coded('INVALID_REQUEST');
-   if(q.manualAction==='rename-folder'){
+   // 'rename-entry' accepts '' = the job root itself (only meaningful in container mode).
+   const rootRename=q.manualAction==='rename-entry'&&q.folderRelative==='';
+   if(!rootRename&&(!looksLikeRelativePath(q.folderRelative)||q.folderRelative.split('\\').some(part=>!SEGMENT.test(part))))throw coded('INVALID_REQUEST');
+   if(q.manualAction==='rename-folder'||q.manualAction==='rename-entry'){
     // The new folder name is never taken from the client: it is re-derived server-side, below,
     // from the same analysis-time entry core.js already computed it from (entry.renameTo) --
     // there is exactly one correct canonical name, so there is nothing for the user to type.
@@ -152,6 +154,21 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
    if(!folderEntry||typeof folderEntry.renameTo!=='string'||!folderEntry.renameTo)throw coded('STALE_ANALYSIS_SESSION');
    renameSource=q.folderRelative;
    renameTarget=folderEntry.actualPathSegments.slice(0,-1).concat(folderEntry.renameTo).join('\\');
+  }else if(q.manualAction==='rename-entry'){
+   // "Rinomina" on any rename-suggested row of the main table. As for 'rename-folder', the new
+   // name is never taken from the client: it is the analysis-time expected name.
+   const folderEntry=job.comparison.entries.find(en=>en.status==='rename-suggested'&&(en.actualPathSegments||[]).join('\\')===q.folderRelative);
+   if(!folderEntry)throw coded('STALE_ANALYSIS_SESSION');
+   const newName=typeof folderEntry.renameTo==='string'&&folderEntry.renameTo?folderEntry.renameTo:folderEntry.expectedName;
+   if(typeof newName!=='string'||!SEGMENT.test(newName))throw coded('STALE_ANALYSIS_SESSION');
+   if(q.folderRelative===''){
+    if(session.mode!=='container')throw coded('ROOT_RENAME_REQUIRES_CONTAINER');
+    renameSource=job.displayName;renameTarget=newName;
+   }else{
+    renameSource=q.folderRelative;
+    renameTarget=folderEntry.actualPathSegments.slice(0,-1).concat(newName).join('\\');
+   }
+   if(renameSource===renameTarget)throw coded('STALE_ANALYSIS_SESSION');
   }else{
    const folderEntry=job.comparison.entries.find(en=>en.status==='content-warning'&&Array.isArray(en.files)&&(en.actualPathSegments||[]).join('\\')===q.folderRelative&&en.files.some(f=>f&&f.name===q.oldName));
    if(!folderEntry)throw coded('STALE_ANALYSIS_SESSION');
@@ -186,9 +203,12 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
   if(isExtraAction){
    extraNode=walk(q.extraRelative.split('\\'));
    if(!extraNode)throw coded('STALE_ANALYSIS_SESSION');
-  }else if(q.manualAction==='rename-folder'){
+  }else if(q.manualAction==='rename-folder'||(q.manualAction==='rename-entry'&&q.folderRelative!=='')){
    renameFolderNode=walk(renameSource.split('\\'));
    if(!renameFolderNode)throw coded('STALE_ANALYSIS_SESSION');
+  }else if(q.manualAction==='rename-entry'){
+   renameFolderNode=job.targetTree;
+   if(!renameFolderNode||!renameFolderNode.identity)throw coded('STALE_ANALYSIS_SESSION');
   }
   const relativeRoot=session.mode==='container'?job.displayName:'';
   const stableId=parts=>createHash('sha256').update(parts.join('\0')).digest('hex').slice(0,32);
@@ -197,6 +217,27 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
 
   const r=begin(owner,'alignment',session.targetSelectionId,q.nonce);
   return launch(r,async()=>{
+   if(q.manualAction==='delete'){
+    // "Elimina selezionati": permanent delete (no "_Da eliminare", no Recycle Bin), requested
+    // explicitly by the user and confirmed in the renderer. The native helper has no recursive
+    // delete primitive, so this runs in Node -- but only after the same safety checks the rest
+    // of the app relies on: the folder must still have the NTFS identity it had at analysis
+    // time (nothing swapped in since), the resolved path must stay inside the target root,
+    // and it must not be a link/junction.
+    const relativeInRoot=relativeRoot?`${relativeRoot}\\${q.extraRelative}`:q.extraRelative;
+    progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:1,active:q.extraRelative,completed:0,failed:0,conflicts:0,remaining:1,activity:`Eliminazione di ${q.extraRelative}`});
+    const live=await adapter.operation('queryIdentity',target.nativeToken,{path:relativeInRoot});
+    if(!live||live.identity!==extraNode.identity)throw coded('SOURCE_IDENTITY_MISMATCH');
+    const base=path.win32.resolve(target.rootPath).replace(/\\+$/,'');
+    const absolute=path.win32.resolve(base,relativeInRoot);
+    if(!absolute.toLocaleLowerCase('en-US').startsWith(base.toLocaleLowerCase('en-US')+'\\')||absolute.length<=base.length+1)throw coded('INVALID_REQUEST');
+    const stat=await fs.lstat(absolute);
+    if(stat.isSymbolicLink())throw coded('REPARSE_POINT_REJECTED');
+    await fs.rm(absolute,{recursive:true,force:false,maxRetries:3,retryDelay:200});
+    try{diagnosticLog({ts:new Date().toISOString(),mode:'manual-action-summary',manualAction:'delete',jobId:q.jobId,extraRelative:q.extraRelative,deleted:true})}catch{}
+    progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:1,active:null,completed:1,failed:0,conflicts:0,remaining:0,activity:'Eliminazione completata'});
+    return freeze({total:1,completed:1,failed:0,conflicts:0,remaining:0,status:'completed',active:null,current:null,jobs:[{name:job.displayName,ok:true,manual:[],conflicts:0}],mode:'alignment'});
+   }
    const compiler=new AuthoritativeCompilerClass({adapter,resolveTarget:async(id,ownerId)=>{if(ownerId!==session.plan.provenance.ownerId)throw coded('SELECTION_OWNER_MISMATCH');return registry.resolveInternal(id,{...owner,role:'target'})},probeCapability:token=>adapter.probeRootToken(token)});
    const at=value=>relativeRoot?`${relativeRoot}\\${value}`:value;
    const intentions=[];
@@ -222,6 +263,24 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
      }
     }
     intentions.push({action:'move-directory-no-replace',source:q.extraRelative,target:destination,preconditionId:stableId([q.jobId,'manual-trash',q.extraRelative]),evidence:{sourceIdentity:extraNode.identity,destinationExpected:'absent',comparisonVersion:1}});
+   }else if(q.manualAction==='rename-entry'){
+    const isRoot=q.folderRelative==='';
+    const action=isRoot?'move-job-root-no-replace':'move-directory-no-replace';
+    const identity=renameFolderNode.identity;
+    const fromName=renameSource.split('\\').pop(),toName=renameTarget.split('\\').pop();
+    const caseOnly=fromName.toLocaleLowerCase('en-US')===toName.toLocaleLowerCase('en-US');
+    // A different folder already using the target name: "Allinea" merges the two, a plain
+    // rename must not -- report the collision instead.
+    if(!caseOnly&&(isRoot?!(await compiler.absent(target.nativeToken,renameTarget)):!!walk(renameTarget.split('\\'))))throw coded('DESTINATION_EXISTS');
+    if(caseOnly){
+     // Windows folder names are case-insensitive: a case-only rename goes through a temporary
+     // name in two no-replace moves, both verified against the same NTFS identity.
+     const temporary=`${renameSource}.~rinomina`;
+     intentions.push({action,source:renameSource,target:temporary,preconditionId:stableId([q.jobId,'manual-rename-entry-1',renameSource,temporary,q.nonce]),evidence:{sourceIdentity:identity,destinationExpected:'absent',comparisonVersion:1}});
+     intentions.push({action,source:temporary,target:renameTarget,preconditionId:stableId([q.jobId,'manual-rename-entry-2',temporary,renameTarget,q.nonce]),evidence:{sourceIdentity:identity,destinationExpected:'absent',comparisonVersion:1}});
+    }else{
+     intentions.push({action,source:renameSource,target:renameTarget,preconditionId:stableId([q.jobId,'manual-rename-entry',renameSource,renameTarget,q.nonce]),evidence:{sourceIdentity:identity,destinationExpected:'absent',comparisonVersion:1}});
+    }
    }else if(q.manualAction==='rename-folder'){
     intentions.push({action:'move-directory-no-replace',source:renameSource,target:renameTarget,preconditionId:stableId([q.jobId,'manual-rename-folder',renameSource,renameTarget]),evidence:{sourceIdentity:renameFolderNode.identity,destinationExpected:'absent',comparisonVersion:1}});
    }else{

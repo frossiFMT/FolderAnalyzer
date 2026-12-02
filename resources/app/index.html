@@ -210,6 +210,11 @@
                             <input type="search" id="analysis-search" class="search-input" placeholder="Cerca per nome o percorso…" aria-label="Cerca nella tabella per nome o percorso">
                         </div>
                     </div>
+                    <div id="bulk-delete-bar" class="bulk-delete-bar hidden">
+                        <label class="select-all-extras"><input type="checkbox" id="select-all-extras"> Seleziona tutti gli extra</label>
+                        <button id="delete-selected" class="button tiny danger" type="button" disabled>Elimina selezionati</button>
+                        <span class="bulk-delete-note">Eliminazione definitiva: non passa dal Cestino.</span>
+                    </div>
                     <div class="table-scroll">
                         <table class="data-table">
                             <thead><tr><th>Stato</th><th>Percorso rilevato</th><th>Dettaglio</th><th>Azioni</th></tr></thead>
@@ -232,6 +237,18 @@
                 <div class="align-preview-actions">
                     <button id="align-preview-cancel" class="button secondary" type="button">Annulla</button>
                     <button id="align-preview-confirm" class="button success" type="button">Conferma e allinea</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="action-confirm" class="align-preview hidden" role="dialog" aria-modal="true" aria-labelledby="action-confirm-title">
+            <div class="align-preview-card">
+                <h3 id="action-confirm-title">Conferma</h3>
+                <p id="action-confirm-intro" class="align-preview-intro"></p>
+                <div id="action-confirm-body" class="align-preview-body"></div>
+                <div class="align-preview-actions">
+                    <button id="action-confirm-cancel" class="button secondary" type="button">Annulla</button>
+                    <button id="action-confirm-ok" class="button danger" type="button">Conferma</button>
                 </div>
             </div>
         </div>

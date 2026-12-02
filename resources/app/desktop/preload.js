@@ -19,12 +19,17 @@ function createPreloadApi(ipcRenderer,nonceFactory=()=>globalThis.crypto.randomU
   const reject=()=>Promise.reject(Object.assign(Error('INVALID_REQUEST'),{code:'INVALID_REQUEST'}));
   if(!request||typeof request!=='object'||Array.isArray(request))return reject();
   if(typeof request.jobId!=='string'||!/^j-[a-f0-9]{24}$/.test(request.jobId))return reject();
-  if(!['pair','trash','rename-folder','rename-file'].includes(request.manualAction))return reject();
-  if(request.manualAction==='pair'||request.manualAction==='trash'){
+  if(!['pair','trash','delete','rename-folder','rename-entry','rename-file'].includes(request.manualAction))return reject();
+  if(request.manualAction==='pair'||request.manualAction==='trash'||request.manualAction==='delete'){
    const extraOk=typeof request.extraRelative==='string'&&request.extraRelative.length>0&&request.extraRelative.length<=2000;
-   const missingOk=request.manualAction==='trash'?(request.missingRelative===null||request.missingRelative===undefined):typeof request.missingRelative==='string'&&request.missingRelative.length>0&&request.missingRelative.length<=2000;
+   const missingOk=request.manualAction!=='pair'?(request.missingRelative===null||request.missingRelative===undefined):typeof request.missingRelative==='string'&&request.missingRelative.length>0&&request.missingRelative.length<=2000;
    if(!extraOk||!missingOk)return reject();
-   return run('folder-analyzer:manual-action',{jobId:request.jobId,manualAction:request.manualAction,extraRelative:request.extraRelative,missingRelative:request.manualAction==='trash'?null:request.missingRelative,folderRelative:null,oldName:null,targetName:null});
+   return run('folder-analyzer:manual-action',{jobId:request.jobId,manualAction:request.manualAction,extraRelative:request.extraRelative,missingRelative:request.manualAction==='pair'?request.missingRelative:null,folderRelative:null,oldName:null,targetName:null});
+  }
+  // 'rename-entry' with folderRelative '' = rename the job root itself.
+  if(request.manualAction==='rename-entry'){
+   if(typeof request.folderRelative!=='string'||request.folderRelative.length>2000)return reject();
+   return run('folder-analyzer:manual-action',{jobId:request.jobId,manualAction:'rename-entry',extraRelative:null,missingRelative:null,folderRelative:request.folderRelative,oldName:null,targetName:null});
   }
   if(typeof request.folderRelative!=='string'||!request.folderRelative||request.folderRelative.length>2000)return reject();
   if(request.manualAction==='rename-folder'){

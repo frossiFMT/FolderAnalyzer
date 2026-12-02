@@ -20,3 +20,6 @@ build/
 
 # Eccezione: l'helper nativo serve all'app ed è piccolo
 !resources/app/native/FolderAnalyzer.NativeHelper.exe
+
+# Backup locali delle modifiche
+_backup_modifiche/

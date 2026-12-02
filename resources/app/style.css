@@ -658,3 +658,11 @@ p { color: var(--muted); line-height: 1.58; }
     .align-preview { padding: 12px; }
     .align-preview-card { padding: 16px; }
 }
+
+/* Selezione multipla ed eliminazione definitiva degli extra */
+.bulk-delete-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 0 0 10px; padding: 8px 12px; border: 1px solid #e3b3ad; border-radius: 10px; background: var(--danger-soft); }
+.bulk-delete-bar.hidden { display: none; }
+.select-all-extras, .select-extra { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-weight: 700; }
+.select-extra input, .select-all-extras input { width: 16px; height: 16px; cursor: pointer; }
+.bulk-delete-note { font-size: .82rem; color: var(--danger); }
+#action-confirm-ok.button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
