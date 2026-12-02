@@ -1,0 +1,280 @@
+'use strict';
+const {randomUUID,createHash}=require('node:crypto');
+const path=require('node:path');
+const defaultFs=require('node:fs/promises');
+const{scanSelection}=require('./scanner');const{planAlignment}=require('./planner');const{AlignmentCompiler}=require('./plan-compiler');const{RecoveryStore}=require('./recovery-store');
+const Core=require('../core.js');
+const{planPrivateAnalysis}=require('./authoritative-planner');const{AuthoritativeCompiler}=require('./authoritative-compiler');const{AnalysisSessionStore}=require('./analysis-session-store');
+const CHANNELS=Object.freeze({analyze:'folder-analyzer:analyze',align:'folder-analyzer:align',cancel:'folder-analyzer:cancel',progress:'folder-analyzer:progress',result:'folder-analyzer:result',ignoreExtra:'folder-analyzer:ignore-extra',manualAction:'folder-analyzer:manual-action',openFolder:'folder-analyzer:open-folder',previewAlign:'folder-analyzer:preview-align'});
+function looksLikeRelativePath(v){return typeof v==='string'&&v.length>0&&v.length<=2000&&!v.includes('\0')&&!/^[A-Za-z]:\\|^\\\\/.test(v);}
+const SEGMENT=/^(?!\.{1,2}$)(?!con(?:\.|$)|prn(?:\.|$)|aux(?:\.|$)|nul(?:\.|$)|com[1-9](?:\.|$)|lpt[1-9](?:\.|$))[^\\/:<>"|?*\0]{1,255}$/i;
+function coded(code){const e=new Error(code);e.code=code;return e}function exact(v,keys,code='INVALID_REQUEST'){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k)))throw coded(code)}
+const NATIVE_SEMANTIC_CODES=new Set(['NOT_FOUND','ACCESS_DENIED','DESTINATION_EXISTS','ATOMIC_CAPABILITY_UNAVAILABLE']);
+function publicErrorCode(error){if(error&&Object.prototype.hasOwnProperty.call(error,'semanticCode'))return NATIVE_SEMANTIC_CODES.has(error.semanticCode)?error.semanticCode:'OPERATION_FAILED';return error&&typeof error.code==='string'&&/^[A-Z][A-Z0-9_]{1,63}$/.test(error.code)?error.code:'OPERATION_FAILED'}
+function identifier(v,code){if(typeof v!=='string'||!/^[A-Za-z0-9_-]{16,96}$/.test(v))throw coded(code);return v}function freeze(v){const c=structuredClone(v),walk=x=>{if(x&&typeof x==='object'){for(const y of Object.values(x))walk(y);Object.freeze(x)}return x};return walk(c)}
+function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSelection,analysisEngine,planner=planAlignment,Compiler=AlignmentCompiler,recoveryStore=(a,t)=>new RecoveryStore(a,t),sessionStore=new AnalysisSessionStore(),authoritativePlanner=planPrivateAnalysis,AuthoritativeCompilerClass=AuthoritativeCompiler,uuid=randomUUID,now,diagnosticLog=()=>{},ignoreStore=null,shell=null,fs=defaultFs}){
+ const legacyAnalysis=!analysisEngine;
+ const active=new Map(),promises=new Set(),registered=[],closingWindows=new Set();let stopping=false,shutdownPromise=null;
+ const ownerOf=e=>{if(!e||!e.sender)throw coded('INVALID_WINDOW');const win=BrowserWindow.fromWebContents(e.sender);if(!win||win.isDestroyed())throw coded('INVALID_WINDOW');return{windowId:String(win.id),senderId:String(e.sender.id),win}};
+ const register=(n,h)=>{ipcMain.handle(n,h);registered.push(n)};const send=(owner,channel,value)=>{if(owner.win.isDestroyed())return;try{owner.win.webContents.send(channel,freeze(value))}catch{}};
+ const begin=(owner,mode,selectionId,nonce)=>{if(stopping||closingWindows.has(owner.windowId))throw coded('IPC_SHUTTING_DOWN');if(active.has(owner.windowId))throw coded('OPERATION_ALREADY_ACTIVE');const operationId=String(uuid()).slice(0,48);if(!/^[A-Za-z0-9_-]{1,48}$/.test(operationId))throw coded('INVALID_GENERATED_OPERATION_ID');const r={owner,mode,selectionId,nonce,operationId,orchestrator:null,cancelPending:false,promise:null};active.set(owner.windowId,r);return r};
+ const assertWindowIdle=windowId=>{const id=String(windowId);if(stopping||closingWindows.has(id))throw coded('IPC_SHUTTING_DOWN');if(active.has(id))throw coded('OPERATION_ALREADY_ACTIVE');return true};
+ const progress=(r,p)=>{if(active.get(r.owner.windowId)===r&&!stopping)send(r.owner,CHANNELS.progress,{...p,nonce:r.nonce})};
+ const launch=(r,work)=>{const p=Promise.resolve().then(work).then(value=>{if(!stopping)send(r.owner,CHANNELS.result,{nonce:r.nonce,operationId:r.operationId,ok:true,value})},e=>{try{diagnosticLog({ts:new Date().toISOString(),mode:r.mode,operationId:r.operationId,message:e&&e.message,code:e&&e.code,semanticCode:e&&e.semanticCode,operation:e&&e.operation,diagnostics:e&&e.diagnostics,stack:e&&e.stack})}catch{}if(!stopping)send(r.owner,CHANNELS.result,{nonce:r.nonce,operationId:r.operationId,ok:false,error:{code:publicErrorCode(e)}})}).finally(()=>{if(active.get(r.owner.windowId)===r)active.delete(r.owner.windowId);promises.delete(p)});r.promise=p;promises.add(p);return Object.freeze({nonce:r.nonce,operationId:r.operationId,accepted:true})};
+ // Best-effort housekeeping: on a FULLY successful alignment (out.status==='completed' --
+ // every job completed, none failed or cancelled) the per-run recovery receipts and the
+ // audit CSV have done their job and can go, so they don't clutter the real commessa folder.
+ // Deliberately conditional: if anything failed or was cancelled, the recovery receipts are
+ // exactly what lets a retry resume safely (skip already-completed steps) instead of hitting
+ // a false DESTINATION_EXISTS conflict on its own earlier work, so they're kept whenever the
+ // run wasn't a clean, complete success. Never lets a cleanup failure affect the result the
+ // renderer sees -- it's tidiness, not correctness.
+ const cleanupHousekeeping=async(rootPath,out)=>{if(!rootPath||!out||out.status!=='completed')return;try{await fs.rm(path.win32.join(rootPath,'.folder-analyzer-recovery'),{recursive:true,force:true});await fs.rm(path.win32.join(rootPath,'.folder-analyzer-audit.csv'),{force:true})}catch(error){try{diagnosticLog({ts:new Date().toISOString(),mode:'align-cleanup-failed',message:error&&error.message,code:error&&error.code})}catch{}}};
+ register(CHANNELS.analyze,async(e,q)=>{const owner=ownerOf(e),started=now?now():Date.now();if(legacyAnalysis){exact(q,['selectionId','nonce']);identifier(q.selectionId,'INVALID_SELECTION');identifier(q.nonce,'INVALID_NONCE');const root=registry.resolveInternal(q.selectionId,owner),r=begin(owner,'analysis',q.selectionId,q.nonce);return launch(r,async()=>{let completed=0,failed=0,status='completed';const entries=[];progress(r,{operationId:r.operationId,mode:'analysis',phase:'analyze',total:null,active:null,current:null,completed,failed,remaining:null,elapsedMs:0,activity:'Scansione',etaMs:null});try{for await(const entry of scan({resolveInternal:()=>root},adapter,q.selectionId,owner,{maxEntries:10000,maxDepth:64,maxBatch:512})){if(r.cancelPending){status='cancelled';break}entries.push(entry);completed++;progress(r,{operationId:r.operationId,mode:'analysis',phase:'analyze',total:null,active:entry.path,current:entry.path,completed,failed,remaining:null,elapsedMs:(now?now():Date.now())-started,activity:'Scansione',etaMs:null})}}catch(err){failed++;status='failed';throw err}finally{progress(r,{operationId:r.operationId,mode:'analysis',phase:'finished',total:completed+failed,active:null,current:null,completed,failed,remaining:0,elapsedMs:(now?now():Date.now())-started,activity:status==='cancelled'?'Analisi annullata':status==='failed'?'Analisi fallita':'Analisi completata',etaMs:null})}return freeze({operationId:r.operationId,selectionId:q.selectionId,status,total:completed+failed,completed,failed,remaining:0,snapshot:{entries}})})}
+ exact(q,['templateSelectionId','targetSelectionId','mode','nonce']);identifier(q.templateSelectionId,'INVALID_SELECTION');identifier(q.targetSelectionId,'INVALID_SELECTION');identifier(q.nonce,'INVALID_NONCE');if(!['single','container','auto'].includes(q.mode))throw coded('INVALID_ANALYSIS_MODE');const template=registry.resolveInternal(q.templateSelectionId,{...owner,role:'template'}),target=registry.resolveInternal(q.targetSelectionId,{...owner,role:'target'}),ownerId=createHash('sha256').update(`${owner.windowId}\0${owner.senderId}`).digest('hex').slice(0,32),analysisId=String(uuid()).replaceAll('-','').slice(0,48),context=freeze({template,target,mode:q.mode,owner:{windowId:owner.windowId,senderId:owner.senderId},provenance:{analysisId,ownerId}}),r=begin(owner,'analysis',q.targetSelectionId,q.nonce);return launch(r,async()=>{let report=null,failed=0;const emit=value=>{const elapsedMs=(now?now():Date.now())-started,total=value.total??null,completed=value.completed??0;progress(r,{operationId:r.operationId,mode:'analysis',phase:value.phase,total,active:value.active??null,current:value.active??null,completed,failed:value.failed??0,remaining:value.remaining??(total===null?null:Math.max(0,total-completed)),elapsedMs,activity:value.activity,etaMs:total&&completed?Math.max(0,Math.round(elapsedMs/completed*(total-completed))):null})};try{const outcome=await analysisEngine.analyze(context,{progress:emit,isCancelled:()=>r.cancelPending});report=outcome.publicReport;if(report.status!=='completed'){sessionStore.invalidateOwner(owner);return freeze({...report,canAlign:false,actionCount:0,manualCount:0})}const plan=authoritativePlanner(outcome.privateArtifact),actionCount=plan.jobs.reduce((n,j)=>n+j.intentions.length,0),manualCount=plan.jobs.reduce((n,j)=>n+j.manual.length,0);sessionStore.set(owner,{owner:{windowId:owner.windowId,senderId:owner.senderId},templateSelectionId:q.templateSelectionId,targetSelectionId:q.targetSelectionId,templateGeneration:template.generation,targetGeneration:target.generation,mode:outcome.privateArtifact.provenance.mode,artifact:outcome.privateArtifact,plan});try{diagnosticLog({ts:new Date().toISOString(),mode:'analysis-summary',jobsTotal:report.jobs.length,jobsWithIdentity:outcome.privateArtifact.jobs.length,jobsAlignmentUnavailable:report.jobs.filter(j=>j.alignmentUnavailable).length,actionCount,manualCount,canAlign:actionCount>0,perJob:plan.jobs.map(j=>({displayName:j.displayName,intentions:j.intentions.length,manual:j.manual.length,manualReasons:[...new Set(j.manual.map(m=>m.reason))]}))})}catch{}return freeze({...report,canAlign:actionCount>0,actionCount,manualCount})}catch(error){failed=1;throw error}finally{const completed=report?report.completed:0,total=report?report.total:failed,remaining=report?report.remaining:0,status=report?report.status:'failed';emit({phase:'finished',total,active:null,completed,failed:report?report.failed:failed,remaining,activity:status==='cancelled'?'Analisi annullata':status==='failed'?'Analisi fallita':'Analisi completata'})}})});
+ register(CHANNELS.align,async(e,q)=>{const owner=ownerOf(e);if(legacyAnalysis){exact(q,['selectionId','snapshot','nonce']);identifier(q.selectionId,'INVALID_SELECTION');identifier(q.nonce,'INVALID_NONCE');const root=registry.resolveInternal(q.selectionId,owner),plan=planner(freeze(q.snapshot)),r=begin(owner,'alignment',q.selectionId,q.nonce);return launch(r,async()=>{const bindings=new Map();for(const job of plan.jobs){if(r.cancelPending)break;const identities=new Map();for(const step of job.steps)if(!identities.has(step.source))identities.set(step.source,freeze(await adapter.operation('queryIdentity',root.nativeToken,{path:step.source})));bindings.set(job.id,{rootToken:root.nativeToken,auditPath:'.folder-analyzer-audit.csv',identities})}if(bindings.size!==plan.jobs.length)return{mode:'alignment',total:plan.jobs.length,completed:0,failed:0,remaining:plan.jobs.length,status:'cancelled',jobs:[]};const compiler=new Compiler({adapter,recoveryStore,now}),compiled=compiler.compile(plan,bindings,r.operationId);r.orchestrator=compiled.orchestrator;if(r.cancelPending)r.orchestrator.cancel(r.operationId);const out=await compiled.orchestrator.run(compiled.request,p=>progress(r,p));return freeze({mode:out.mode,total:out.total,completed:out.completed,failed:out.failed,remaining:out.remaining,status:out.status,jobs:out.jobs.map(j=>j.ok?{name:j.name,ok:true}:{name:j.name,ok:false,code:j.code})})})}
+ exact(q,['nonce','mode','jobId']);identifier(q.nonce,'INVALID_NONCE');if(q.mode==='all'){if(Object.keys(q).length!==2)throw coded('INVALID_REQUEST')}else if(q.mode==='selected'){if(Object.keys(q).length!==3||typeof q.jobId!=='string'||!/^j-[a-f0-9]{24}$/.test(q.jobId))throw coded('INVALID_REQUEST')}else throw coded('INVALID_REQUEST');const session=sessionStore.get(owner),selectedJobs=q.mode==='all'?session.plan.jobs:session.plan.jobs.filter(job=>job.jobId===q.jobId);if(selectedJobs.length!==(q.mode==='all'?session.plan.jobs.length:1))throw coded('STALE_JOB_SELECTION');const template=registry.resolveInternal(session.templateSelectionId,{...owner,role:'template'}),target=registry.resolveInternal(session.targetSelectionId,{...owner,role:'target'});if(template.generation!==session.templateGeneration||target.generation!==session.targetGeneration){sessionStore.invalidateOwner(owner);throw coded('STALE_ANALYSIS_SESSION')}const selectedPlan=freeze({version:session.plan.version,provenance:session.plan.provenance,jobs:selectedJobs});const r=begin(owner,'alignment',session.targetSelectionId,q.nonce);return launch(r,async()=>{const compiler=new AuthoritativeCompilerClass({adapter,resolveTarget:async(id,ownerId)=>{if(ownerId!==session.plan.provenance.ownerId)throw coded('SELECTION_OWNER_MISMATCH');return registry.resolveInternal(id,{...owner,role:'target'})},probeCapability:token=>adapter.probeRootToken(token)}),jobs=selectedPlan.jobs.map(job=>({jobId:job.jobId,operationId:`analysis-${createHash('sha256').update(JSON.stringify(job)).digest('hex').slice(0,32)}`,relativeRoot:session.mode==='container'?job.displayName:''})),compiled=await compiler.compilePrivatePlan(selectedPlan,{targetSelectionId:session.targetSelectionId,auditPath:'.folder-analyzer-audit.csv',jobs});const out=await compiled.run({isCancelled:()=>r.cancelPending,progress:value=>progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',...value})});try{diagnosticLog({ts:new Date().toISOString(),mode:'alignment-summary',out})}catch{}await cleanupHousekeeping(target.rootPath,out);return freeze({...out,mode:'alignment'})})});
+
+ // Read-only preview of what CHANNELS.align would do for the same {mode,jobId} request --
+ // the plan was already computed at analyze time (authoritativePlanner, above) and sits in
+ // session.plan, so this just reads it back in a redacted shape (action + relative
+ // source/target only -- no preconditionId, no NTFS evidence/identity) for the renderer to
+ // show the user before they confirm. No begin()/launch() choreography: nothing is mutated,
+ // same as ignoreExtra/openFolder. 'remove-empty-source-conditional' intentions are omitted
+ // from the list: they're always the automatic cleanup half of the *previous*
+ // merge-directory-conditional entry for the same source, not a distinct user-facing action.
+ register(CHANNELS.previewAlign,async(e,q)=>{
+  const owner=ownerOf(e);
+  exact(q,['nonce','mode','jobId']);
+  identifier(q.nonce,'INVALID_NONCE');
+  if(q.mode==='all'){if(Object.keys(q).length!==2)throw coded('INVALID_REQUEST')}
+  else if(q.mode==='selected'){if(Object.keys(q).length!==3||typeof q.jobId!=='string'||!/^j-[a-f0-9]{24}$/.test(q.jobId))throw coded('INVALID_REQUEST')}
+  else throw coded('INVALID_REQUEST');
+  const session=sessionStore.get(owner);
+  const selectedJobs=q.mode==='all'?session.plan.jobs:session.plan.jobs.filter(job=>job.jobId===q.jobId);
+  if(selectedJobs.length!==(q.mode==='all'?session.plan.jobs.length:1))throw coded('STALE_JOB_SELECTION');
+  const template=registry.resolveInternal(session.templateSelectionId,{...owner,role:'template'}),target=registry.resolveInternal(session.targetSelectionId,{...owner,role:'target'});
+  if(template.generation!==session.templateGeneration||target.generation!==session.targetGeneration){sessionStore.invalidateOwner(owner);throw coded('STALE_ANALYSIS_SESSION')}
+  const jobs=selectedJobs.map(job=>({
+   jobId:job.jobId,
+   displayName:job.displayName,
+   actions:job.intentions.filter(i=>i.action!=='remove-empty-source-conditional').map(i=>({action:i.action,target:i.target||null,source:i.source||null})),
+   manualCount:job.manual.length
+  }));
+  return freeze({jobs});
+ });
+
+ // Per-job whitelist of "extra" folders the user has told the app to stop flagging.
+ // Pure bookkeeping (a JSON file), no filesystem mutation, so no begin()/launch() choreography:
+ // it behaves like the direct 'folder-analyzer:select-root' handler in main.js.
+ register(CHANNELS.ignoreExtra,async(e,q)=>{
+  ownerOf(e);
+  if(!q||typeof q!=='object'||Array.isArray(q))throw coded('INVALID_REQUEST');
+  identifier(q.nonce,'INVALID_NONCE');
+  if(!/^j-[a-f0-9]{24}$/.test(q.jobId||''))throw coded('INVALID_REQUEST');
+  if(!ignoreStore)throw coded('IGNORE_STORE_UNAVAILABLE');
+  await ignoreStore.load();
+  if(q.action==='list'){
+   if(Object.keys(q).length!==3)throw coded('INVALID_REQUEST');
+   return freeze({items:ignoreStore.list(q.jobId)});
+  }
+  if(q.action==='add'){
+   if(Object.keys(q).length!==5)throw coded('INVALID_REQUEST');
+   if(typeof q.jobDisplayName!=='string'||!q.jobDisplayName||q.jobDisplayName.length>160||/[\0\r\n]/.test(q.jobDisplayName))throw coded('INVALID_REQUEST');
+   if(!looksLikeRelativePath(q.relative))throw coded('INVALID_REQUEST');
+   return freeze({items:await ignoreStore.add(q.jobId,q.jobDisplayName,q.relative)});
+  }
+  if(q.action==='remove'){
+   if(Object.keys(q).length!==4)throw coded('INVALID_REQUEST');
+   if(!looksLikeRelativePath(q.relative))throw coded('INVALID_REQUEST');
+   return freeze({items:await ignoreStore.remove(q.jobId,q.relative)});
+  }
+  throw coded('INVALID_REQUEST');
+ });
+
+ // "Abbina a mancante" (pair an extra folder with a missing one -- move, or merge when the
+ // destination already has something there), "Sposta in _Da eliminare" (soft-delete: the
+ // native helper can only remove EMPTY directories, so a real recursive delete isn't a safe
+ // primitive here -- moving the whole subtree into a holding folder uses only the same
+ // already-audited moveNoReplace primitive the rest of the app relies on, and leaves the
+ // final, irreversible deletion to the user in Explorer, where the Recycle Bin protects them),
+ // "Rinomina cartella" (a machine folder recognized only via core.js's no-hyphen fallback --
+ // role 'subjob-manual-rename' -- to its canonical hyphenated name; never automatic on
+ // Allinea, see authoritative-planner.js, but now a single confirmed click here instead of a
+ // manual rename in Explorer), and "Rinomina file" (an individual PLC/Schema file that fails
+ // the content rule -- see core.js's validateRequiredFiles -- to a name the user supplies,
+ // typically starting from the app's own suggestion). All four are real filesystem mutation,
+ // so they go through begin()/launch() and AuthoritativeCompiler exactly like the modern
+ // CHANNELS.align handler above -- same progress panel, same recovery receipts, same audit
+ // trail.
+ register(CHANNELS.manualAction,async(e,q)=>{
+  const owner=ownerOf(e);
+  exact(q,['nonce','jobId','manualAction','extraRelative','missingRelative','folderRelative','oldName','targetName']);
+  identifier(q.nonce,'INVALID_NONCE');
+  if(!/^j-[a-f0-9]{24}$/.test(q.jobId))throw coded('INVALID_REQUEST');
+  if(!['pair','trash','rename-folder','rename-file'].includes(q.manualAction))throw coded('INVALID_REQUEST');
+
+  const isExtraAction=q.manualAction==='pair'||q.manualAction==='trash';
+  if(isExtraAction){
+   if(!looksLikeRelativePath(q.extraRelative))throw coded('INVALID_REQUEST');
+   if(q.manualAction==='pair'){if(!looksLikeRelativePath(q.missingRelative))throw coded('INVALID_REQUEST');}
+   else if(q.missingRelative!==null&&q.missingRelative!==undefined)throw coded('INVALID_REQUEST');
+   if(q.folderRelative!=null||q.oldName!=null||q.targetName!=null)throw coded('INVALID_REQUEST');
+  }else{
+   if(q.extraRelative!=null||q.missingRelative!=null)throw coded('INVALID_REQUEST');
+   if(!looksLikeRelativePath(q.folderRelative)||q.folderRelative.split('\\').some(part=>!SEGMENT.test(part)))throw coded('INVALID_REQUEST');
+   if(q.manualAction==='rename-folder'){
+    // The new folder name is never taken from the client: it is re-derived server-side, below,
+    // from the same analysis-time entry core.js already computed it from (entry.renameTo) --
+    // there is exactly one correct canonical name, so there is nothing for the user to type.
+    if(q.oldName!=null||q.targetName!=null)throw coded('INVALID_REQUEST');
+   }else{
+    if(!SEGMENT.test(q.oldName||''))throw coded('INVALID_REQUEST');
+    if(!SEGMENT.test(q.targetName||''))throw coded('INVALID_REQUEST');
+    if(q.targetName===q.oldName)throw coded('INVALID_REQUEST');
+   }
+  }
+
+  const session=sessionStore.get(owner);
+  const job=session.artifact.jobs.find(j=>j.jobId===q.jobId);
+  if(!job)throw coded('STALE_JOB_SELECTION');
+
+  let extraEntry=null,missingEntry=null,renameSource=null,renameTarget=null;
+  if(isExtraAction){
+   extraEntry=job.comparison.entries.find(en=>en.status==='extra'&&(en.actualPathSegments||[]).join('\\')===q.extraRelative);
+   if(!extraEntry)throw coded('STALE_ANALYSIS_SESSION');
+   if(q.manualAction==='pair'){
+    missingEntry=job.comparison.entries.find(en=>en.status==='missing'&&(en.fixPathSegments||en.expectedPathSegments||[]).join('\\')===q.missingRelative);
+    if(!missingEntry)throw coded('STALE_ANALYSIS_SESSION');
+   }
+  }else if(q.manualAction==='rename-folder'){
+   const folderEntry=job.comparison.entries.find(en=>en.status==='rename-suggested'&&en.role==='subjob-manual-rename'&&(en.actualPathSegments||[]).join('\\')===q.folderRelative);
+   if(!folderEntry||typeof folderEntry.renameTo!=='string'||!folderEntry.renameTo)throw coded('STALE_ANALYSIS_SESSION');
+   renameSource=q.folderRelative;
+   renameTarget=folderEntry.actualPathSegments.slice(0,-1).concat(folderEntry.renameTo).join('\\');
+  }else{
+   const folderEntry=job.comparison.entries.find(en=>en.status==='content-warning'&&Array.isArray(en.files)&&(en.actualPathSegments||[]).join('\\')===q.folderRelative&&en.files.some(f=>f&&f.name===q.oldName));
+   if(!folderEntry)throw coded('STALE_ANALYSIS_SESSION');
+   // A file in "10. Plc" may only be renamed to a name that satisfies the PLC rule itself
+   // (core.js's isValidPlcFilename: starts with the job code and contains a YYYY-MM-DD date),
+   // otherwise the rename would leave the folder exactly as non-conforming as before. The job
+   // code is re-derived here from the analysis-time job name, never taken from the client.
+   if(folderEntry.contentRule==='plc-file'){
+    const parsedRoot=Core.parseJobRootName(job.displayName);
+    if(!parsedRoot||!Core.isValidPlcFilename(q.targetName,parsedRoot.code))throw coded('INVALID_PLC_FILENAME');
+   }
+   // Same reasoning for "50. Schema": the new name must carry one of the accepted extensions
+   // (core.js's isValidSchemaFilename: .pdf, .sch, .sh).
+   if(folderEntry.contentRule==='schema-file'&&!Core.isValidSchemaFilename(q.targetName))throw coded('INVALID_SCHEMA_FILENAME');
+   renameSource=`${q.folderRelative}\\${q.oldName}`;
+   renameTarget=`${q.folderRelative}\\${q.targetName}`;
+  }
+
+  const template=registry.resolveInternal(session.templateSelectionId,{...owner,role:'template'}),target=registry.resolveInternal(session.targetSelectionId,{...owner,role:'target'});
+  if(template.generation!==session.templateGeneration||target.generation!==session.targetGeneration){sessionStore.invalidateOwner(owner);throw coded('STALE_ANALYSIS_SESSION')}
+
+  // Walk the identity tree captured at analysis time (job.targetTree) to read a folder's
+  // current NTFS identity (extra/missing for pair+trash, the machine folder itself for
+  // rename-folder) and -- for 'pair' -- to see whether the chosen missing location already
+  // has something there (e.g. an empty folder an earlier alignment run created without a
+  // re-analysis in between), which decides move vs merge. Individual files are never part of
+  // this tree (only directories get a queryIdentity call during analysis -- see
+  // RealAnalysisEngine#identityTree), so 'rename-file' queries its source file's identity
+  // live, right before compiling the plan below, instead of walking this tree.
+  const walk=(segments)=>{let node=job.targetTree;for(const part of segments){node=node&&node.children&&node.children[part];if(!node)return null}return node};
+  let extraNode=null,renameFolderNode=null;
+  if(isExtraAction){
+   extraNode=walk(q.extraRelative.split('\\'));
+   if(!extraNode)throw coded('STALE_ANALYSIS_SESSION');
+  }else if(q.manualAction==='rename-folder'){
+   renameFolderNode=walk(renameSource.split('\\'));
+   if(!renameFolderNode)throw coded('STALE_ANALYSIS_SESSION');
+  }
+  const relativeRoot=session.mode==='container'?job.displayName:'';
+  const stableId=parts=>createHash('sha256').update(parts.join('\0')).digest('hex').slice(0,32);
+  const opSeed=`manual-${q.manualAction}-${q.jobId}-${q.extraRelative||''}-${q.missingRelative||''}-${q.folderRelative||''}-${q.oldName||''}-${q.targetName||''}-${q.nonce}`;
+  const operationId=`manual-${createHash('sha256').update(opSeed).digest('hex').slice(0,32)}`;
+
+  const r=begin(owner,'alignment',session.targetSelectionId,q.nonce);
+  return launch(r,async()=>{
+   const compiler=new AuthoritativeCompilerClass({adapter,resolveTarget:async(id,ownerId)=>{if(ownerId!==session.plan.provenance.ownerId)throw coded('SELECTION_OWNER_MISMATCH');return registry.resolveInternal(id,{...owner,role:'target'})},probeCapability:token=>adapter.probeRootToken(token)});
+   const at=value=>relativeRoot?`${relativeRoot}\\${value}`:value;
+   const intentions=[];
+   if(q.manualAction==='pair'){
+    const targetNode=walk(q.missingRelative.split('\\'));
+    if(targetNode){
+     intentions.push({action:'merge-directory-conditional',source:q.extraRelative,target:q.missingRelative,preconditionId:stableId([q.jobId,'manual-merge',q.extraRelative,q.missingRelative]),evidence:{sourceIdentity:extraNode.identity,destinationIdentity:targetNode.identity,comparisonVersion:1}});
+     intentions.push({action:'remove-empty-source-conditional',source:q.extraRelative,preconditionId:stableId([q.jobId,'manual-cleanup',q.extraRelative]),evidence:{sourceIdentity:extraNode.identity,expected:'empty',comparisonVersion:1}});
+    }else{
+     intentions.push({action:'move-directory-no-replace',source:q.extraRelative,target:q.missingRelative,preconditionId:stableId([q.jobId,'manual-move',q.extraRelative,q.missingRelative]),evidence:{sourceIdentity:extraNode.identity,destinationExpected:'absent',comparisonVersion:1}});
+    }
+   }else if(q.manualAction==='trash'){
+    const HOLDING='_Da eliminare';
+    const destination=`${HOLDING}\\${q.extraRelative}`;
+    const destSegments=destination.split('\\');
+    const ancestors=destSegments.slice(0,-1).map((_,i)=>destSegments.slice(0,i+1).join('\\'));
+    // Checked live (not from the analysis-time snapshot): an earlier "trash" action in this
+    // same session may already have created some ancestors (e.g. "_Da eliminare" itself)
+    // without the user re-running analysis in between.
+    for(const ancestor of ancestors){
+     if(await compiler.absent(target.nativeToken,at(ancestor))){
+      intentions.push({action:'create-directory',target:ancestor,preconditionId:stableId([q.jobId,'manual-mkdir',ancestor]),evidence:{expected:'absent',comparisonVersion:1}});
+     }
+    }
+    intentions.push({action:'move-directory-no-replace',source:q.extraRelative,target:destination,preconditionId:stableId([q.jobId,'manual-trash',q.extraRelative]),evidence:{sourceIdentity:extraNode.identity,destinationExpected:'absent',comparisonVersion:1}});
+   }else if(q.manualAction==='rename-folder'){
+    intentions.push({action:'move-directory-no-replace',source:renameSource,target:renameTarget,preconditionId:stableId([q.jobId,'manual-rename-folder',renameSource,renameTarget]),evidence:{sourceIdentity:renameFolderNode.identity,destinationExpected:'absent',comparisonVersion:1}});
+   }else{
+    const liveIdentity=await compiler.identity(target.nativeToken,at(renameSource));
+    intentions.push({action:'move-directory-no-replace',source:renameSource,target:renameTarget,preconditionId:stableId([q.jobId,'manual-rename-file',renameSource,renameTarget,q.nonce]),evidence:{sourceIdentity:liveIdentity.identity,destinationExpected:'absent',comparisonVersion:1}});
+   }
+   const plan=freeze({version:1,provenance:session.plan.provenance,jobs:[{jobId:q.jobId,displayName:job.displayName,intentions,manual:[],noChanges:false}]});
+   const compiled=await compiler.compilePrivatePlan(plan,{targetSelectionId:session.targetSelectionId,auditPath:'.folder-analyzer-audit.csv',jobs:[{jobId:q.jobId,operationId,relativeRoot}]});
+   const out=await compiled.run({isCancelled:()=>r.cancelPending,progress:value=>progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',...value})});
+   try{diagnosticLog({ts:new Date().toISOString(),mode:'manual-action-summary',manualAction:q.manualAction,jobId:q.jobId,extraRelative:q.extraRelative||null,missingRelative:q.missingRelative||null,folderRelative:q.folderRelative||null,oldName:q.oldName||null,targetName:q.targetName||null,out})}catch{}
+   await cleanupHousekeeping(target.rootPath,out);
+   return freeze({...out,mode:'alignment'});
+  });
+ });
+
+ // "Apri cartella" -- reveals a table row's folder directly in Esplora risorse. Read-only
+ // OS action (no filesystem mutation, no native helper involved), so no begin()/launch()
+ // choreography, like the ignoreExtra handler above. Only rows whose folder actually exists
+ // on the target (entry.actualPathSegments is set -- a 'missing' entry has none, since
+ // nothing has been created there yet) can be opened. The absolute path is resolved here,
+ // server-side, from the session's own root-registry entry (registry.resolveInternal, same
+ // as every other handler) and is only ever handed to shell.openPath -- it never crosses
+ // back into the renderer, keeping the publicSafe() no-absolute-path guarantee intact.
+ register(CHANNELS.openFolder,async(e,q)=>{
+  const owner=ownerOf(e);
+  exact(q,['nonce','jobId','relative']);
+  identifier(q.nonce,'INVALID_NONCE');
+  if(!/^j-[a-f0-9]{24}$/.test(q.jobId))throw coded('INVALID_REQUEST');
+  if(typeof q.relative!=='string'||q.relative.length>2000||q.relative.includes('\0'))throw coded('INVALID_REQUEST');
+  if(q.relative!==''&&(!looksLikeRelativePath(q.relative)||q.relative.split('\\').some(part=>!SEGMENT.test(part))))throw coded('INVALID_REQUEST');
+  if(!shell)throw coded('OPEN_FOLDER_UNAVAILABLE');
+
+  const session=sessionStore.get(owner);
+  const job=session.artifact.jobs.find(j=>j.jobId===q.jobId);
+  if(!job)throw coded('STALE_JOB_SELECTION');
+  const entry=job.comparison.entries.find(en=>Array.isArray(en.actualPathSegments)&&en.actualPathSegments.join('\\')===q.relative);
+  if(!entry)throw coded('STALE_ANALYSIS_SESSION');
+
+  const target=registry.resolveInternal(session.targetSelectionId,{...owner,role:'target'});
+  if(target.generation!==session.targetGeneration){sessionStore.invalidateOwner(owner);throw coded('STALE_ANALYSIS_SESSION')}
+  const relativeRoot=session.mode==='container'?job.displayName:'';
+  // path.win32 explicitly (not the bare path module): this app is Windows-only end to end
+  // (native helper, SEGMENT rules, backslash-joined relative strings throughout), and the
+  // plain path module follows whatever OS Node happens to run on, which would silently mix
+  // separators if this code ever ran or were tested on a non-Windows host.
+  const absolute=q.relative?path.win32.join(target.rootPath,relativeRoot,q.relative):path.win32.join(target.rootPath,relativeRoot);
+  const failure=await shell.openPath(absolute);
+  if(failure)throw coded('OPEN_FOLDER_FAILED');
+  return freeze({opened:true});
+ });
+
+ register(CHANNELS.cancel,async(e,q)=>{exact(q,['operationId','nonce']);identifier(q.nonce,'INVALID_NONCE');if(typeof q.operationId!=='string')throw coded('INVALID_OPERATION_ID');const owner=ownerOf(e),r=active.get(owner.windowId);if(!r||r.operationId!==q.operationId||r.nonce!==q.nonce)throw coded('OPERATION_OWNER_MISMATCH');r.cancelPending=true;if(r.orchestrator)r.orchestrator.cancel(r.operationId);return Object.freeze({nonce:r.nonce,operationId:r.operationId,accepted:true})});
+ const drain=windowId=>{const id=windowId===undefined?undefined:String(windowId);if(id===undefined)stopping=true;else closingWindows.add(id);const targets=[...active.values()].filter(r=>id===undefined||r.owner.windowId===id);for(const r of targets){r.cancelPending=true;if(r.orchestrator)r.orchestrator.cancel(r.operationId)}return Promise.allSettled(targets.map(r=>r.promise).filter(Boolean))};
+ return Object.freeze({CHANNELS,active,sessionStore,assertWindowIdle,drainWindow:id=>drain(id),shutdown(){return shutdownPromise||(shutdownPromise=drain())},dispose(){stopping=true;if(typeof ipcMain.removeHandler==='function')for(const n of registered)ipcMain.removeHandler(n);registered.length=0}})
+}
+module.exports={createIpcController,CHANNELS};

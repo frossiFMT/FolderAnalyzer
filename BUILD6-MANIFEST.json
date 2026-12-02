@@ -1,0 +1,24 @@
+{
+  "schema": "FOLDER_ANALYZER_BUILD_MANIFEST_V1",
+  "product": "FolderAnalyzer",
+  "build": 6,
+  "version": "6.0.0",
+  "platform": "win32-x64",
+  "electron": "40.10.2",
+  "nativeHelper": "FolderAnalyzer.NativeHelper.exe",
+  "nativeHelperSha256": "79A7B400094C806E4E82A7E62A335C5A9EA890B7AC120E7BC8EF75EFCF7C6737",
+  "entrypoint": "FolderAnalyzer.exe",
+  "licenseNotices": [
+    "LICENSE",
+    "LICENSES.chromium.html",
+    "resources/app/THIRD_PARTY_NOTICES.md"
+  ],
+  "documentation": [
+    "GUIDA.md",
+    "SPECIFICA_FUNZIONALE.md",
+    "AVVIO.txt"
+  ],
+  "runtimeDependencies": "included",
+  "developmentDependencies": "excluded",
+  "published": false
+}
