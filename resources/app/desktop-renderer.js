@@ -391,9 +391,6 @@
                     pairButton.addEventListener('click', async function () { if (!select.value) { message('info', 'Scegli prima la cartella mancante da abbinare.'); return; } var res = await runManualAction(job, 'pair', { extraRelative: extraRelative, missingRelative: select.value }); if (res) await run('analysis'); });
                     picker.appendChild(select); picker.appendChild(pairButton); cell.appendChild(picker);
                 }
-                var trashButton = doc.createElement('button'); trashButton.type = 'button'; trashButton.className = 'button tiny danger'; text(trashButton, 'Sposta in “_Da eliminare”');
-                trashButton.addEventListener('click', async function () { var res = await runManualAction(job, 'trash', { extraRelative: extraRelative }); if (res) await run('analysis'); });
-                cell.appendChild(trashButton);
             }
             if (typeof api.ignoreExtra === 'function') {
                 var ignoreButton = doc.createElement('button'); ignoreButton.type = 'button'; ignoreButton.className = 'button tiny ghost'; text(ignoreButton, 'Ignora');
