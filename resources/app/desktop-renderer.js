@@ -65,7 +65,7 @@
             var overlay = byId('busy-overlay');
             if (overlay) {
                 hidden(overlay, !active);
-                if (active) { text(byId('busy-title'), state.active === 'analysis' ? 'Ricalcolo della conformità in corso…' : 'Operazione in corso…'); text(byId('busy-detail'), 'Attendere il completamento.'); }
+                if (active) { text(byId('busy-title'), state.active === 'analysis' ? (state.recalc ? 'Ricalcolo della conformità in corso…' : 'Calcolo della conformità in corso…') : 'Operazione in corso…'); text(byId('busy-detail'), 'Attendere il completamento.'); }
             }
             ['select-template', 'select-target'].forEach(function (id) { var el = byId(id); if (el) el.disabled = !!active; });
             var analyze = byId('analyze-all-folders'); if (analyze) analyze.disabled = !!active || !ready();
@@ -206,7 +206,7 @@
                                 var folderRelative = (headerEntry.actualPathSegments || []).join('\\');
                                 if (!folderRelative) return;
                                 var res = await runManualAction(job, 'rename-folder', { folderRelative: folderRelative });
-                                if (res) await run('analysis');
+                                if (res) await run('analysis', null, true);
                             });
                             renameFolderRow.appendChild(renameFolderLabel); renameFolderRow.appendChild(renameFolderButton);
                             heading.appendChild(renameFolderRow);
@@ -269,7 +269,7 @@
                         return;
                     }
                     var res = await runManualAction(job, 'rename-file', { folderRelative: folderRelative, oldName: file.name, targetName: targetName });
-                    if (res) await run('analysis');
+                    if (res) await run('analysis', null, true);
                 });
                 row.appendChild(nameSpan); row.appendChild(input); row.appendChild(button); wrap.appendChild(row);
             });
@@ -347,7 +347,7 @@
                     var isWarning = item.kind === 'content-warning';
                     var li = doc.createElement('li'), span = doc.createElement('span'); text(span, item.relative + (isWarning ? '  — avviso file accettato' : '  — extra ignorato'));
                     var button = doc.createElement('button'); button.type = 'button'; button.className = 'button tiny ghost'; text(button, isWarning ? 'Ripristina avviso' : 'Includi di nuovo');
-                    button.addEventListener('click', async function () { var res = await runIgnoreExtra(job, item.relative, 'remove', isWarning ? 'content-warning' : undefined); if (res) { message('info', isWarning ? 'Avviso ripristinato. Rieseguo l’analisi…' : 'Cartella extra segnalata di nuovo. Rieseguo l’analisi…'); await run('analysis'); } });
+                    button.addEventListener('click', async function () { var res = await runIgnoreExtra(job, item.relative, 'remove', isWarning ? 'content-warning' : undefined); if (res) { message('info', isWarning ? 'Avviso ripristinato. Rieseguo l’analisi…' : 'Cartella extra segnalata di nuovo. Rieseguo l’analisi…'); await run('analysis', null, true); } });
                     li.appendChild(span); li.appendChild(button); list.appendChild(li);
                 });
             } catch (error) { hidden(panel, true); }
@@ -404,13 +404,13 @@
                     var placeholder = doc.createElement('option'); placeholder.value = ''; text(placeholder, 'Abbina a…'); select.appendChild(placeholder);
                     missingEntries.forEach(function (missingItem) { var option = doc.createElement('option'); option.value = missingRelativeOf(missingItem); text(option, entryPath(job, missingItem, 'single')); select.appendChild(option); });
                     var pairButton = doc.createElement('button'); pairButton.type = 'button'; pairButton.className = 'button tiny secondary'; text(pairButton, 'Abbina');
-                    pairButton.addEventListener('click', async function () { if (!select.value) { message('info', 'Scegli prima la cartella mancante da abbinare.'); return; } var res = await runManualAction(job, 'pair', { extraRelative: extraRelative, missingRelative: select.value }); if (res) await run('analysis'); });
+                    pairButton.addEventListener('click', async function () { if (!select.value) { message('info', 'Scegli prima la cartella mancante da abbinare.'); return; } var res = await runManualAction(job, 'pair', { extraRelative: extraRelative, missingRelative: select.value }); if (res) await run('analysis', null, true); });
                     picker.appendChild(select); picker.appendChild(pairButton); cell.appendChild(picker);
                 }
             }
             if (typeof api.ignoreExtra === 'function') {
                 var ignoreButton = doc.createElement('button'); ignoreButton.type = 'button'; ignoreButton.className = 'button tiny ghost'; text(ignoreButton, 'Ignora');
-                ignoreButton.addEventListener('click', async function () { var res = await runIgnoreExtra(job, extraRelative, 'add'); if (res) { message('success', 'Cartella extra ignorata. Rieseguo l’analisi…'); await run('analysis'); } });
+                ignoreButton.addEventListener('click', async function () { var res = await runIgnoreExtra(job, extraRelative, 'add'); if (res) { message('success', 'Cartella extra ignorata. Rieseguo l’analisi…'); await run('analysis', null, true); } });
                 cell.appendChild(ignoreButton);
             }
             return cell;
@@ -480,7 +480,7 @@
                 outcome = Number(result && result.failed) ? { ok: false, text: errorMessage({ code: failureCode(result) }) + ' (codice ' + failureCode(result) + ')' } : { ok: true };
             } catch (error) { outcome = { ok: false, text: errorMessage(error) + ' [' + String(error && error.message || '').slice(-120) + ']' }; }
             finally { if (generation === state.generation) { state.active = null; lock(false); } }
-            if (outcome.ok && ready()) await run('analysis');
+            if (outcome.ok && ready()) await run('analysis', null, true);
             if (!ready()) outcome.text = (outcome.text ? outcome.text + ' ' : '') + 'Seleziona di nuovo la cartella della commessa.';
             await showOutcome(outcome.ok ? 'Rinomina completata' : 'Rinomina non riuscita', [outcome.ok ? 'Nuovo nome: “' + newName + '”' + (outcome.text ? ' — ' + outcome.text : '') : outcome.text]);
             message(outcome.ok ? 'success' : 'error', outcome.ok ? 'Cartella rinominata in “' + newName + '”.' : 'Rinomina non riuscita: ' + outcome.text);
@@ -506,7 +506,7 @@
                 }
                 finishProgress('alignment', { total: items.length, completed: done, failed: failures.length, conflicts: 0, status: failures.length ? 'failed' : 'completed' });
             } finally { if (generation === state.generation) { state.active = null; lock(false); } }
-            await run('analysis');
+            await run('analysis', null, true);
             message(failures.length ? 'warning' : 'success', failures.length ? ('Eliminati ' + done + ' su ' + items.length + '. Non eliminati: ' + failures.join('; ')) : ('Eliminat' + (done === 1 ? 'o 1 elemento.' : 'i ' + done + ' elementi.')));
             return { done: done, failed: failures.length };
         }
@@ -557,7 +557,7 @@
                     delete selectedWarningsFor(job)[items[i]];
                 } catch (error) { failures.push(items[i] + ' (' + errorMessage(error) + ')'); }
             }
-            await run('analysis');
+            await run('analysis', null, true);
             if (failures.length) message('warning', 'Alcuni avvisi non sono stati accettati: ' + failures.join('; '));
             else message('success', (items.length === 1 ? 'Avviso accettato' : items.length + ' avvisi accettati') + '. Conformità ricalcolata.');
             return { accepted: items.length - failures.length };
@@ -639,8 +639,9 @@
             catch (error) { message('error', errorMessage(error)); return null; }
             finally { state.active = null; lock(false); }
         }
-        async function run(mode, scope) {
+        async function run(mode, scope, isRecalc) {
             if (!ready() || state.active) return null;
+            state.recalc = mode === 'analysis' && !!isRecalc;
             if (mode === 'alignment' && !state.canAlign) { message('info', 'Nessuna azione di allineamento automatico disponibile per la selezione corrente. Controlla la tabella “Anomalie e struttura”: gli elementi elencati richiedono una verifica manuale.'); return null; }
             var generation = ++state.generation; state.active = mode; state.startedAt = now(); lock(true);
             message('info', mode === 'alignment' ? 'Allineamento in corso. L’annullamento avviene al confine tra commesse.' : 'Analisi in sola lettura. Nessun file o cartella viene modificato.');
@@ -712,7 +713,7 @@
         async function confirmAndAlign(scope) {
             if (!ready() || state.active) return null;
             if (!state.canAlign) { message('info', 'Nessuna azione di allineamento automatico disponibile per la selezione corrente. Controlla la tabella “Anomalie e struttura”: gli elementi elencati richiedono una verifica manuale.'); return null; }
-            if (typeof api.previewAlign !== 'function') { var direct = await run('alignment', scope); if (direct && direct.status !== 'cancelled') await run('analysis'); return direct; }
+            if (typeof api.previewAlign !== 'function') { var direct = await run('alignment', scope); if (direct && direct.status !== 'cancelled') await run('analysis', null, true); return direct; }
             var activeJob = state.analysis && (state.analysis.jobs || [])[state.activeJobIndex];
             var request = scope === 'all' ? { mode: 'all' } : { mode: 'selected', jobId: activeJob && activeJob.jobId };
             var preview;
@@ -723,7 +724,7 @@
             var confirmed = await showAlignPreview(preview);
             if (!confirmed) { message('info', 'Allineamento annullato: nessuna modifica applicata.'); return null; }
             var res = await run('alignment', scope);
-            if (res && res.status !== 'cancelled') await run('analysis');
+            if (res && res.status !== 'cancelled') await run('analysis', null, true);
             return res;
         }
         async function select(role) {
