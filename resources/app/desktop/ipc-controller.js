@@ -257,12 +257,9 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
     await registry.detach(session.targetSelectionId,{...owner,role:'target'});
     let finalPath=oldPath,renameError=null;
     try{
-     if(caseOnly){
-      const temporary=`${oldPath}.~rinomina`;
-      if(await exists(temporary))throw coded('DESTINATION_EXISTS');
-      await fs.rename(oldPath,temporary);
-      try{await fs.rename(temporary,newPath)}catch(error){await fs.rename(temporary,oldPath).catch(()=>{});throw error}
-     }else await fs.rename(oldPath,newPath);
+     // Single step even for a case-only change (Windows renames the same folder in place):
+     // never an intermediate name, which server-side anti-ransomware filters can flag.
+     await fs.rename(oldPath,newPath);
      finalPath=newPath;
     }catch(error){renameError=error}
     let selection=null;
@@ -271,6 +268,23 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
     try{diagnosticLog({ts:new Date().toISOString(),mode:'manual-action-summary',manualAction:'rename-root-single',jobId:q.jobId,from:renameSource,to:renameTarget,ok:!renameError,code:failCode,message:renameError&&renameError.message||null,reselected:!!selection})}catch{}
     progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:1,active:null,completed:renameError?0:1,failed:renameError?1:0,conflicts:0,remaining:0,activity:renameError?'Rinomina non riuscita':'Rinomina completata'});
     return freeze({total:1,completed:renameError?0:1,failed:renameError?1:0,conflicts:0,remaining:0,status:renameError?'failed':'completed',active:null,current:null,jobs:[{name:renameTarget,ok:!renameError,code:failCode,manual:[],conflicts:0}],mode:'alignment',newSelection:selection?{selectionId:selection.selectionId,displayName:selection.displayName,role:'target'}:null});
+   }
+   if(q.manualAction==='rename-entry'&&renameSource.split('\\').pop().toLocaleLowerCase('en-US')===renameTarget.split('\\').pop().toLocaleLowerCase('en-US')){
+    const isRoot=q.folderRelative==='';
+    const relFrom=isRoot?renameSource:(relativeRoot?`${relativeRoot}\\${renameSource}`:renameSource);
+    const relTo=isRoot?renameTarget:(relativeRoot?`${relativeRoot}\\${renameTarget}`:renameTarget);
+    progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:1,active:renameSource,completed:0,failed:0,conflicts:0,remaining:1,activity:`Rinomina di ${renameSource}`});
+    const live=await adapter.operation('queryIdentity',target.nativeToken,{path:relFrom});
+    if(!live||live.identity!==renameFolderNode.identity)throw coded('SOURCE_IDENTITY_MISMATCH');
+    const base=path.win32.resolve(target.rootPath).replace(/\\+$/,'');
+    const from=path.win32.resolve(base,relFrom),to=path.win32.resolve(base,relTo);
+    const inside=p=>p.toLocaleLowerCase('en-US').startsWith(base.toLocaleLowerCase('en-US')+'\\');
+    if(!inside(from)||!inside(to)||path.win32.dirname(from)!==path.win32.dirname(to))throw coded('INVALID_REQUEST');
+    if((await fs.lstat(from)).isSymbolicLink())throw coded('REPARSE_POINT_REJECTED');
+    await fs.rename(from,to);
+    try{diagnosticLog({ts:new Date().toISOString(),mode:'manual-action-summary',manualAction:'rename-case-only',jobId:q.jobId,from:renameSource,to:renameTarget})}catch{}
+    progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:1,active:null,completed:1,failed:0,conflicts:0,remaining:0,activity:'Rinomina completata'});
+    return freeze({total:1,completed:1,failed:0,conflicts:0,remaining:0,status:'completed',active:null,current:null,jobs:[{name:job.displayName,ok:true,manual:[],conflicts:0}],mode:'alignment'});
    }
    const compiler=new AuthoritativeCompilerClass({adapter,resolveTarget:async(id,ownerId)=>{if(ownerId!==session.plan.provenance.ownerId)throw coded('SELECTION_OWNER_MISMATCH');return registry.resolveInternal(id,{...owner,role:'target'})},probeCapability:token=>adapter.probeRootToken(token)});
    const at=value=>relativeRoot?`${relativeRoot}\\${value}`:value;
@@ -306,13 +320,7 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
     // A different folder already using the target name: "Allinea" merges the two, a plain
     // rename must not -- report the collision instead.
     if(!caseOnly&&(isRoot?!(await compiler.absent(target.nativeToken,renameTarget)):!!walk(renameTarget.split('\\'))))throw coded('DESTINATION_EXISTS');
-    if(caseOnly){
-     // Windows folder names are case-insensitive: a case-only rename goes through a temporary
-     // name in two no-replace moves, both verified against the same NTFS identity.
-     const temporary=`${renameSource}.~rinomina`;
-     intentions.push({action,source:renameSource,target:temporary,preconditionId:stableId([q.jobId,'manual-rename-entry-1',renameSource,temporary,q.nonce]),evidence:{sourceIdentity:identity,destinationExpected:'absent',comparisonVersion:1}});
-     intentions.push({action,source:temporary,target:renameTarget,preconditionId:stableId([q.jobId,'manual-rename-entry-2',temporary,renameTarget,q.nonce]),evidence:{sourceIdentity:identity,destinationExpected:'absent',comparisonVersion:1}});
-    }else{
+    {
      intentions.push({action,source:renameSource,target:renameTarget,preconditionId:stableId([q.jobId,'manual-rename-entry',renameSource,renameTarget,q.nonce]),evidence:{sourceIdentity:identity,destinationExpected:'absent',comparisonVersion:1}});
     }
    }else if(q.manualAction==='rename-folder'){
