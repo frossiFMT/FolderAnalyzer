@@ -22,8 +22,10 @@ class IgnoreStore {
         this.loadPromise = null;
     }
 
-    static key(jobId, relative) {
-        return `${jobId}::${String(relative).toLocaleLowerCase('en-US')}`;
+    // kind 'extra' keeps the original key format (existing files stay valid);
+    // 'content-warning' (an accepted "Contenuto file da verificare") gets its own namespace.
+    static key(jobId, relative, kind = 'extra') {
+        return `${jobId}::${kind === 'content-warning' ? 'cw::' : ''}${String(relative).toLocaleLowerCase('en-US')}`;
     }
 
     async load() {
@@ -40,6 +42,7 @@ class IgnoreStore {
                                     jobId: value.jobId,
                                     jobDisplayName: typeof value.jobDisplayName === 'string' ? value.jobDisplayName : value.jobId,
                                     relative: value.relative,
+                                    kind: value.kind === 'content-warning' ? 'content-warning' : 'extra',
                                     addedAt: typeof value.addedAt === 'string' ? value.addedAt : new Date().toISOString()
                                 });
                             }
@@ -66,11 +69,13 @@ class IgnoreStore {
     }
 
     /** True if this relative path (or an ancestor of it) is on the ignore list for this job. */
-    isIgnored(jobId, relative) {
+    isIgnored(jobId, relative, kind = 'extra') {
         const lowered = String(relative).toLocaleLowerCase('en-US');
+        // An accepted content warning matches only its own folder, never descendants.
+        if (kind === 'content-warning') return this.items.has(IgnoreStore.key(jobId, lowered, 'content-warning'));
         if (this.items.has(IgnoreStore.key(jobId, lowered))) return true;
         for (const entry of this.items.values()) {
-            if (entry.jobId !== jobId) continue;
+            if (entry.jobId !== jobId || entry.kind === 'content-warning') continue;
             const prefix = entry.relative.toLocaleLowerCase('en-US');
             if (lowered === prefix || lowered.startsWith(prefix + '\\')) return true;
         }
@@ -82,18 +87,19 @@ class IgnoreStore {
             .sort((a, b) => a.relative.localeCompare(b.relative, 'en-US'));
     }
 
-    async add(jobId, jobDisplayName, relative) {
+    async add(jobId, jobDisplayName, relative, kind = 'extra') {
         await this.load();
-        this.items.set(IgnoreStore.key(jobId, relative), {
-            jobId, jobDisplayName, relative, addedAt: new Date().toISOString()
+        kind = kind === 'content-warning' ? 'content-warning' : 'extra';
+        this.items.set(IgnoreStore.key(jobId, relative, kind), {
+            jobId, jobDisplayName, relative, kind, addedAt: new Date().toISOString()
         });
         await this.#persist();
         return this.list(jobId);
     }
 
-    async remove(jobId, relative) {
+    async remove(jobId, relative, kind = 'extra') {
         await this.load();
-        this.items.delete(IgnoreStore.key(jobId, relative));
+        this.items.delete(IgnoreStore.key(jobId, relative, kind === 'content-warning' ? 'content-warning' : 'extra'));
         await this.#persist();
         return this.list(jobId);
     }

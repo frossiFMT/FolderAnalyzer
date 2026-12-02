@@ -75,19 +75,22 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
   if(!ignoreStore)throw coded('IGNORE_STORE_UNAVAILABLE');
   await ignoreStore.load();
   if(q.action==='list'){
-   if(Object.keys(q).length!==3)throw coded('INVALID_REQUEST');
+   if(Object.keys(q).length!==3+extraKeys)throw coded('INVALID_REQUEST');
    return freeze({items:ignoreStore.list(q.jobId)});
   }
+  const kind=q.kind===undefined?'extra':q.kind;
+  if(!['extra','content-warning'].includes(kind))throw coded('INVALID_REQUEST');
+  const extraKeys=q.kind===undefined?0:1;
   if(q.action==='add'){
-   if(Object.keys(q).length!==5)throw coded('INVALID_REQUEST');
+   if(Object.keys(q).length!==5+extraKeys)throw coded('INVALID_REQUEST');
    if(typeof q.jobDisplayName!=='string'||!q.jobDisplayName||q.jobDisplayName.length>160||/[\0\r\n]/.test(q.jobDisplayName))throw coded('INVALID_REQUEST');
    if(!looksLikeRelativePath(q.relative))throw coded('INVALID_REQUEST');
-   return freeze({items:await ignoreStore.add(q.jobId,q.jobDisplayName,q.relative)});
+   return freeze({items:await ignoreStore.add(q.jobId,q.jobDisplayName,q.relative,kind)});
   }
   if(q.action==='remove'){
-   if(Object.keys(q).length!==4)throw coded('INVALID_REQUEST');
+   if(Object.keys(q).length!==4+extraKeys)throw coded('INVALID_REQUEST');
    if(!looksLikeRelativePath(q.relative))throw coded('INVALID_REQUEST');
-   return freeze({items:await ignoreStore.remove(q.jobId,q.relative)});
+   return freeze({items:await ignoreStore.remove(q.jobId,q.relative,kind)});
   }
   throw coded('INVALID_REQUEST');
  });

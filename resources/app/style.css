@@ -666,3 +666,18 @@ p { color: var(--muted); line-height: 1.58; }
 .select-extra input, .select-all-extras input { width: 16px; height: 16px; cursor: pointer; }
 .bulk-delete-note { font-size: .82rem; color: var(--danger); }
 #action-confirm-ok.button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+/* Attesa durante operazioni e ricalcolo conformità */
+.busy-overlay { position: fixed; inset: 0; z-index: 15; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, .45); cursor: wait; }
+.busy-card { min-width: 320px; max-width: 520px; padding: 28px 32px; border-radius: 16px; background: var(--surface, #fff); box-shadow: 0 20px 50px rgba(0,0,0,.25); text-align: center; }
+.busy-card h3 { margin: 14px 0 6px; }
+.busy-detail { margin: 0; color: #475569; font-size: .9rem; word-break: break-word; }
+.busy-hint { margin: 10px 0 0; font-size: .8rem; color: #64748b; }
+.busy-spinner { width: 42px; height: 42px; margin: 0 auto; border: 4px solid #dbe3ec; border-top-color: #0f766e; border-radius: 50%; animation: busy-spin .9s linear infinite; }
+@keyframes busy-spin { to { transform: rotate(360deg); } }
+/* Avvisi accettati */
+.accept-warnings-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 0 0 12px; padding: 8px 12px; border: 1px solid #f0d58a; border-radius: 10px; background: #fffbeb; }
+.accept-warnings-bar.hidden { display: none; }
+.accept-warnings-note { font-size: .82rem; color: #92400e; }
+.select-warning { display: inline-flex; align-items: center; margin-right: 6px; cursor: pointer; }
+.select-warning input { width: 16px; height: 16px; cursor: pointer; }

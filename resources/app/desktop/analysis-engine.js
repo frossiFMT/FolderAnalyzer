@@ -31,9 +31,11 @@ class RealAnalysisEngine {
     #applyIgnoreList(jobId, compared) {
         if (!this.ignoreStore) return compared;
         const entries = compared.entries.filter((entry) => {
-            if (entry.status !== 'extra') return true;
             const relative = (entry.actualPathSegments || []).join('\\');
-            return !this.ignoreStore.isIgnored(jobId, relative);
+            if (entry.status === 'extra') return !this.ignoreStore.isIgnored(jobId, relative);
+            // "Accetta": a content warning the user reviewed and accepted as-is.
+            if (entry.status === 'content-warning') return !this.ignoreStore.isIgnored(jobId, relative, 'content-warning');
+            return true;
         });
         if (entries.length === compared.entries.length) return compared;
         return {

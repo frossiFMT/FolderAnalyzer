@@ -192,6 +192,11 @@
                         </div>
                         <span id="machine-folders-count" class="machine-folders-count">0 con anomalie</span>
                     </div>
+                    <div id="accept-warnings-bar" class="accept-warnings-bar hidden">
+                        <label class="select-all-extras"><input type="checkbox" id="select-all-warnings"> Seleziona tutti gli avvisi</label>
+                        <button id="accept-selected" class="button tiny success" type="button" disabled>Accetta selezionati</button>
+                        <span class="accept-warnings-note">Gli avvisi accettati non contano più nella conformità (ripristinabili in fondo alla pagina).</span>
+                    </div>
                     <div id="machine-folders-list" class="machine-folders-list"></div>
                 </div>
 
@@ -222,7 +227,7 @@
                         </table>
                     </div>
                     <details id="ignored-extras-panel" class="ignored-extras hidden">
-                        <summary>Extra ignorati (<span id="ignored-extras-count">0</span>)</summary>
+                        <summary>Extra ignorati e avvisi accettati (<span id="ignored-extras-count">0</span>)</summary>
                         <ul id="ignored-extras-list" class="ignored-extras-list"></ul>
                     </details>
                 </div>
@@ -238,6 +243,15 @@
                     <button id="align-preview-cancel" class="button secondary" type="button">Annulla</button>
                     <button id="align-preview-confirm" class="button success" type="button">Conferma e allinea</button>
                 </div>
+            </div>
+        </div>
+
+        <div id="busy-overlay" class="busy-overlay hidden" role="alertdialog" aria-modal="true" aria-live="assertive" aria-labelledby="busy-title">
+            <div class="busy-card">
+                <div class="busy-spinner" aria-hidden="true"></div>
+                <h3 id="busy-title">Operazione in corso…</h3>
+                <p id="busy-detail" class="busy-detail">Attendere il completamento.</p>
+                <p class="busy-hint">Non chiudere FolderAnalyzer.</p>
             </div>
         </div>
 

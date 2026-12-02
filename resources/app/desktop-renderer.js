@@ -61,6 +61,12 @@
         function message(type, value) { var el = byId('analyzer-message'); if (!el) return; el.className = 'message ' + type; el.setAttribute('role', type === 'error' ? 'alert' : 'status'); text(el, value); }
         function ready() { return !!(state.selections.template && state.selections.target); }
         function lock(active) {
+            // Modal "please wait" while anything runs (operations and the re-analysis after them).
+            var overlay = byId('busy-overlay');
+            if (overlay) {
+                hidden(overlay, !active);
+                if (active) { text(byId('busy-title'), state.active === 'analysis' ? 'Ricalcolo della conformità in corso…' : 'Operazione in corso…'); text(byId('busy-detail'), 'Attendere il completamento.'); }
+            }
             ['select-template', 'select-target'].forEach(function (id) { var el = byId(id); if (el) el.disabled = !!active; });
             var analyze = byId('analyze-all-folders'); if (analyze) analyze.disabled = !!active || !ready();
             ['align-folders', 'align-all-folders'].forEach(function (id) { var el = byId(id); if (el) el.disabled = !!active || !state.canAlign; });
@@ -68,6 +74,8 @@
         }
         function renderProgress(progress) {
             if (!state.active || !progress || progress.mode !== state.active) return;
+            var busyDetail = byId('busy-detail');
+            if (busyDetail) { var counter = progress.total ? ' (' + ((Number(progress.completed) || 0) + (Number(progress.failed) || 0)) + '/' + progress.total + ')' : ((Number(progress.completed) || 0) ? ' (' + Number(progress.completed) + ' elementi letti)' : ''); text(busyDetail, (progress.activity || 'Attendere il completamento.') + counter); }
             var prefix = state.active === 'alignment' ? 'alignment-progress' : 'scan-progress';
             hidden(byId(prefix), false);
             text(byId(prefix + '-title'), state.active === 'alignment' ? 'Allineamento' : 'Analisi in sola lettura');
@@ -216,6 +224,7 @@
                         status.className = 'status-badge status-' + String(entry.status || 'unknown'); text(status, entry.status || '—');
                         var pathSpan = doc.createElement('span'); pathSpan.className = 'machine-folder-issue-path'; text(pathSpan, entryPath(job, entry, 'single'));
                         var detailSpan = doc.createElement('span'); detailSpan.className = 'machine-folder-issue-detail'; text(detailSpan, entryDetail(entry));
+                        appendWarningCheckbox(li, job, entry);
                         li.appendChild(status); li.appendChild(pathSpan); li.appendChild(detailSpan);
                         appendFileRenameControls(li, job, entry);
                         ul.appendChild(li);
@@ -314,10 +323,12 @@
         // table) and the small ignore-record fields defined in ignore-store.js -- validated
         // structurally below instead (must be a plain items array).
         function safeIgnoreResult(result) { return !!result && Array.isArray(result.items); }
-        async function runIgnoreExtra(job, relative, action) {
+        async function runIgnoreExtra(job, relative, action, kind) {
             if (!job || state.active || typeof api.ignoreExtra !== 'function') return null;
             try {
-                var result = await api.ignoreExtra({ action: action, jobId: job.jobId, jobDisplayName: job.rootName, relative: relative });
+                var request = { action: action, jobId: job.jobId, jobDisplayName: job.rootName, relative: relative };
+                if (kind) request.kind = kind;
+                var result = await api.ignoreExtra(request);
                 if (!safeIgnoreResult(result)) throw Object.assign(Error('UNSAFE_RENDERER_RESULT'), { code: 'UNSAFE_RENDERER_RESULT' });
                 return result;
             } catch (error) { message('error', errorMessage(error)); return null; }
@@ -333,9 +344,10 @@
                 while (list.firstChild) list.removeChild(list.firstChild);
                 text(countEl, items.length); hidden(panel, items.length === 0);
                 items.forEach(function (item) {
-                    var li = doc.createElement('li'), span = doc.createElement('span'); text(span, item.relative);
-                    var button = doc.createElement('button'); button.type = 'button'; button.className = 'button tiny ghost'; text(button, 'Includi di nuovo');
-                    button.addEventListener('click', async function () { var res = await runIgnoreExtra(job, item.relative, 'remove'); if (res) { message('info', 'Cartella extra segnalata di nuovo. Rieseguo l’analisi…'); await run('analysis'); } });
+                    var isWarning = item.kind === 'content-warning';
+                    var li = doc.createElement('li'), span = doc.createElement('span'); text(span, item.relative + (isWarning ? '  — avviso file accettato' : '  — extra ignorato'));
+                    var button = doc.createElement('button'); button.type = 'button'; button.className = 'button tiny ghost'; text(button, isWarning ? 'Ripristina avviso' : 'Includi di nuovo');
+                    button.addEventListener('click', async function () { var res = await runIgnoreExtra(job, item.relative, 'remove', isWarning ? 'content-warning' : undefined); if (res) { message('info', isWarning ? 'Avviso ripristinato. Rieseguo l’analisi…' : 'Cartella extra segnalata di nuovo. Rieseguo l’analisi…'); await run('analysis'); } });
                     li.appendChild(span); li.appendChild(button); list.appendChild(li);
                 });
             } catch (error) { hidden(panel, true); }
@@ -373,6 +385,7 @@
                 }
                 return cell;
             }
+            if (job && entry.status === 'content-warning') { appendWarningCheckbox(cell, job, entry); return cell; }
             if (!job || entry.status !== 'extra') return cell;
             if (isNestedExtra(entry, job.entries)) { var note = doc.createElement('span'); note.className = 'actions-note'; text(note, 'Incluso nella cartella superiore'); cell.appendChild(note); return cell; }
             var extraRelative = extraRelativeOf(entry);
@@ -497,6 +510,58 @@
             message(failures.length ? 'warning' : 'success', failures.length ? ('Eliminati ' + done + ' su ' + items.length + '. Non eliminati: ' + failures.join('; ')) : ('Eliminat' + (done === 1 ? 'o 1 elemento.' : 'i ' + done + ' elementi.')));
             return { done: done, failed: failures.length };
         }
+        // ---- Avvisi "Contenuto file da verificare": selezione + "Accetta selezionati" ----
+        function warningRelativeOf(entry) { return (entry.actualPathSegments || []).join('\\'); }
+        function selectedWarningsFor(job) {
+            if (!state.selectedWarnings) state.selectedWarnings = {};
+            if (!state.selectedWarnings[job.jobId]) state.selectedWarnings[job.jobId] = {};
+            return state.selectedWarnings[job.jobId];
+        }
+        function selectableWarnings(job) {
+            var seen = {};
+            return ((job && job.entries) || []).filter(function (e) { return e.status === 'content-warning'; }).map(warningRelativeOf).filter(function (rel) { if (!rel || seen[rel]) return false; seen[rel] = true; return true; });
+        }
+        function appendWarningCheckbox(container, job, entry) {
+            if (!job || entry.status !== 'content-warning' || typeof api.ignoreExtra !== 'function') return;
+            var relative = warningRelativeOf(entry); if (!relative) return;
+            var selection = selectedWarningsFor(job);
+            var label = doc.createElement('label'); label.className = 'select-warning'; label.title = 'Seleziona per “Accetta selezionati”';
+            var checkbox = doc.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = !!selection[relative]; checkbox.setAttribute('aria-label', 'Accetta ' + relative);
+            checkbox.addEventListener('click', function (event) { event.stopPropagation(); });
+            checkbox.addEventListener('change', function () { if (checkbox.checked) selection[relative] = true; else delete selection[relative]; renderAcceptBar(job); });
+            label.appendChild(checkbox);
+            if (container.firstChild) container.insertBefore(label, container.firstChild); else container.appendChild(label);
+        }
+        function renderAcceptBar(job) {
+            var bar = byId('accept-warnings-bar'); if (!bar) return;
+            if (!job || typeof api.ignoreExtra !== 'function') { hidden(bar, true); return; }
+            var available = selectableWarnings(job), selection = selectedWarningsFor(job);
+            Object.keys(selection).forEach(function (key) { if (available.indexOf(key) < 0) delete selection[key]; });
+            var count = Object.keys(selection).length;
+            hidden(bar, available.length === 0);
+            var button = byId('accept-selected'); if (button) { text(button, count ? 'Accetta selezionati (' + count + ')' : 'Accetta selezionati'); button.disabled = !count || !!state.active; }
+            var all = byId('select-all-warnings'); if (all) { all.checked = count > 0 && count === available.length; all.indeterminate = count > 0 && count < available.length; all.disabled = !!state.active; }
+        }
+        async function runAcceptSelected() {
+            var job = activeJob();
+            if (!job || !ready() || state.active || typeof api.ignoreExtra !== 'function') return null;
+            var items = Object.keys(selectedWarningsFor(job)).sort(function (a, b) { return a.localeCompare(b, 'it-IT'); });
+            if (!items.length) return null;
+            var ok = await showActionConfirm({ title: 'Accetta avvisi', intro: 'Questi avvisi verranno considerati verificati e non conteranno più nella conformità. Potrai ripristinarli da “Extra ignorati e avvisi accettati”.', items: items, confirmLabel: 'Accetta e ricalcola', danger: false });
+            if (!ok) return null;
+            var failures = [];
+            for (var i = 0; i < items.length; i++) {
+                try {
+                    var result = await api.ignoreExtra({ action: 'add', kind: 'content-warning', jobId: job.jobId, jobDisplayName: job.rootName, relative: items[i] });
+                    if (!safeIgnoreResult(result)) throw Object.assign(Error('UNSAFE_RENDERER_RESULT'), { code: 'UNSAFE_RENDERER_RESULT' });
+                    delete selectedWarningsFor(job)[items[i]];
+                } catch (error) { failures.push(items[i] + ' (' + errorMessage(error) + ')'); }
+            }
+            await run('analysis');
+            if (failures.length) message('warning', 'Alcuni avvisi non sono stati accettati: ' + failures.join('; '));
+            else message('success', (items.length === 1 ? 'Avviso accettato' : items.length + ' avvisi accettati') + '. Conformità ricalcolata.');
+            return { accepted: items.length - failures.length };
+        }
         function renderSelectedJob(report) {
             var job = (report.jobs || [])[state.activeJobIndex], metrics = job && job.metrics || {}, score = job ? jobScore(job) : 100;
             text(byId('analysis-title'), job ? job.rootName : 'Dettaglio commessa'); text(byId('metric-score'), score + '%'); text(byId('metric-match'), Number(metrics.match) || 0);
@@ -515,6 +580,7 @@
             renderMachineFolders(job);
             refreshIgnoredList(job);
             renderBulkBar(job);
+            renderAcceptBar(job);
         }
         function renderJobs(report) {
             var list = byId('jobs-list'); if (!list) return; while (list.firstChild) list.removeChild(list.firstChild);
@@ -686,6 +752,14 @@
                     Array.prototype.forEach.call(doc.querySelectorAll('.filter-button'), function (other) { var active = other === button; other.classList.toggle('active', active); other.setAttribute('aria-pressed', String(active)); });
                     if (state.analysis) renderSelectedJob(state.analysis);
                 });
+            });
+            var acceptSelected = byId('accept-selected'); if (acceptSelected) acceptSelected.addEventListener('click', function () { return runAcceptSelected(); });
+            var selectAllWarnings = byId('select-all-warnings'); if (selectAllWarnings) selectAllWarnings.addEventListener('change', function () {
+                var job = activeJob(); if (!job) return;
+                var selection = selectedWarningsFor(job);
+                Object.keys(selection).forEach(function (key) { delete selection[key]; });
+                if (selectAllWarnings.checked) selectableWarnings(job).forEach(function (key) { selection[key] = true; });
+                if (state.analysis) renderSelectedJob(state.analysis);
             });
             var deleteSelected = byId('delete-selected'); if (deleteSelected) deleteSelected.addEventListener('click', function () { return runDeleteSelected(); });
             var selectAll = byId('select-all-extras'); if (selectAll) selectAll.addEventListener('change', function () {
