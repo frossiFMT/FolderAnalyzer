@@ -21,7 +21,11 @@
     // dropped it -- requiring 4 catches real UNC paths without that false positive.
     function publicSafe(value) { var json = JSON.stringify(value == null ? null : value); return !/(?:[A-Za-z]:\\|\\\\\\\\|rootToken|nativeToken|operationId|nonce|selectionId|\bprocess\b|\brequire\b)/i.test(json); }
     function errorMessage(error) {
-        var code = error && error.code || 'OPERATION_FAILED';
+        // Errors thrown synchronously by an ipcMain.handle() reach the renderer without .code,
+        // only as "Error invoking remote method '...': Error: CODE" -- recover the code from there.
+        var code = error && error.code;
+        if (!code && error && error.message) { var match = String(error.message).match(/([A-Z][A-Z0-9_]{2,63})\s*$/); if (match) code = match[1]; }
+        code = code || 'OPERATION_FAILED';
         var messages = {
             DIRECTORY_ENTRY_LIMIT_512: 'oltre 512 elementi; analisi interrotta senza modifiche',
             SCAN_ENTRY_LIMIT: 'L’analisi supera il limite globale; analisi interrotta senza modifiche.',
@@ -363,8 +367,7 @@
                     renameButton.addEventListener('click', async function () {
                         var ok = await showActionConfirm({ title: 'Conferma rinomina', intro: 'La cartella verrà rinominata sul disco.', items: ['“' + oldName + '”  →  “' + newName + '”'], confirmLabel: 'Rinomina', danger: false });
                         if (!ok) return;
-                        var res = await runManualAction(job, 'rename-entry', { folderRelative: (entry.actualPathSegments || []).join('\\') });
-                        if (res) await run('analysis');
+                        await runRenameEntry(job, (entry.actualPathSegments || []).join('\\'), newName);
                     });
                     cell.appendChild(renameButton);
                 }
@@ -425,6 +428,7 @@
                 if (!overlay || !body || !okBtn || !cancelBtn) { resolve(false); return; }
                 text(byId('action-confirm-title'), options.title || 'Conferma'); text(byId('action-confirm-intro'), options.intro || '');
                 text(okBtn, options.confirmLabel || 'Conferma'); okBtn.className = 'button ' + (options.danger ? 'danger' : 'success');
+                hidden(cancelBtn, !!options.info);
                 while (body.firstChild) body.removeChild(body.firstChild);
                 var list = doc.createElement('ul'); list.className = 'align-preview-list';
                 (options.items || []).slice(0, 30).forEach(function (item) { var li = doc.createElement('li'); text(li, item); list.appendChild(li); });
@@ -436,8 +440,27 @@
                 function onCancel() { finish(false); }
                 function onKeydown(event) { if (event.key === 'Escape') finish(false); }
                 okBtn.addEventListener('click', onOk); cancelBtn.addEventListener('click', onCancel); doc.addEventListener('keydown', onKeydown);
-                if (typeof cancelBtn.focus === 'function') cancelBtn.focus();
+                if (options.info) { if (typeof okBtn.focus === 'function') okBtn.focus(); }
+                else if (typeof cancelBtn.focus === 'function') cancelBtn.focus();
             });
+        }
+        function showOutcome(title, lines) { return showActionConfirm({ title: title, intro: '', items: lines, confirmLabel: 'OK', danger: false, info: true }); }
+        function failureCode(result) {
+            var failedJob = ((result && result.jobs) || []).filter(function (j) { return j && j.ok === false; })[0];
+            return failedJob && failedJob.code || 'OPERATION_FAILED';
+        }
+        async function runRenameEntry(job, folderRelative, newName) {
+            if (!job || !ready() || state.active || typeof api.manualAction !== 'function') { await showOutcome('Rinomina non eseguita', ['Un’altra operazione è in corso oppure le cartelle non sono selezionate.']); return; }
+            var generation = ++state.generation, outcome = null; state.active = 'alignment'; state.startedAt = now(); lock(true);
+            try {
+                var result = await api.manualAction({ jobId: job.jobId, manualAction: 'rename-entry', folderRelative: folderRelative });
+                finishProgress('alignment', result);
+                outcome = Number(result && result.failed) ? { ok: false, text: errorMessage({ code: failureCode(result) }) + ' (codice ' + failureCode(result) + ')' } : { ok: true };
+            } catch (error) { outcome = { ok: false, text: errorMessage(error) + ' [' + String(error && error.message || '').slice(-120) + ']' }; }
+            finally { if (generation === state.generation) { state.active = null; lock(false); } }
+            if (outcome.ok) await run('analysis');
+            await showOutcome(outcome.ok ? 'Rinomina completata' : 'Rinomina non riuscita', [outcome.ok ? 'Nuovo nome: “' + newName + '”' : outcome.text]);
+            message(outcome.ok ? 'success' : 'error', outcome.ok ? 'Cartella rinominata in “' + newName + '”.' : 'Rinomina non riuscita: ' + outcome.text);
         }
         async function runDeleteSelected() {
             var job = activeJob();
