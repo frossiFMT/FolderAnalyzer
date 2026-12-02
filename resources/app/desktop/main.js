@@ -64,7 +64,7 @@ function bootstrap(electron){
     if(telemetry){win.webContents.on('did-fail-load',(_event,code)=>trace(`did-fail-load:${code}`));win.webContents.on('render-process-gone',(_event,details)=>trace(`render-process-gone:${details.reason}`));win.on('closed',()=>trace('closed'));}
     runtime.bindWindow(win);
     win.once('show',()=>trace('shown'));
-    win.once('ready-to-show',()=>{trace('ready-to-show');if(!win.isDestroyed())win.show()});
+    win.once('ready-to-show',()=>{trace('ready-to-show');if(!win.isDestroyed()){win.maximize();win.show()}});
     trace('created');
     await win.loadFile(path.join(__dirname,'..','index.html'));
     trace('loaded');
