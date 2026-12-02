@@ -74,13 +74,13 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
   if(!/^j-[a-f0-9]{24}$/.test(q.jobId||''))throw coded('INVALID_REQUEST');
   if(!ignoreStore)throw coded('IGNORE_STORE_UNAVAILABLE');
   await ignoreStore.load();
+  const kind=q.kind===undefined?'extra':q.kind;
+  if(!['extra','content-warning'].includes(kind))throw coded('INVALID_REQUEST');
+  const extraKeys=q.kind===undefined?0:1;
   if(q.action==='list'){
    if(Object.keys(q).length!==3+extraKeys)throw coded('INVALID_REQUEST');
    return freeze({items:ignoreStore.list(q.jobId)});
   }
-  const kind=q.kind===undefined?'extra':q.kind;
-  if(!['extra','content-warning'].includes(kind))throw coded('INVALID_REQUEST');
-  const extraKeys=q.kind===undefined?0:1;
   if(q.action==='add'){
    if(Object.keys(q).length!==5+extraKeys)throw coded('INVALID_REQUEST');
    if(typeof q.jobDisplayName!=='string'||!q.jobDisplayName||q.jobDisplayName.length>160||/[\0\r\n]/.test(q.jobDisplayName))throw coded('INVALID_REQUEST');
