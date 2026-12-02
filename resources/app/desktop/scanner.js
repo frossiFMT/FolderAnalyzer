@@ -4,6 +4,16 @@ const path = require('node:path');
 
 const LIMITS = Object.freeze({ maxEntries: 10000, maxDepth: 64, maxBatch: 512 });
 
+// File di servizio che non fanno parte della struttura da analizzare (es. il documento
+// "Regole di nomenclatura"). Il confronto ignora maiuscole, estensione, spazi, '_' , '-' e '.'.
+const EXCLUDED_NAMES = Object.freeze(['regoledinomenclatura']);
+
+function isExcluded(name) {
+    const base = String(name).replace(/\.[^.]*$/, '');
+    const normalized = base.toLocaleLowerCase('it-IT').replace(/[\s_.\-]+/g, '');
+    return EXCLUDED_NAMES.includes(normalized);
+}
+
 function scanError(code) {
     const error = new Error(code); error.code = code; return error;
 }
@@ -39,6 +49,7 @@ async function* scanSelection(registry, adapter, selectionId, owner, options = {
         for (const entry of entries) {
             if (++count > maxEntries) throw scanError('SCAN_ENTRY_LIMIT');
             validateEntry(entry);
+            if (isExcluded(entry.name)) continue;
             if (entry.reparse) throw scanError('REPARSE_POINT_REJECTED');
             const childRelative = relative ? path.win32.join(relative, entry.name) : entry.name;
             const kind = entry.type;
@@ -61,4 +72,4 @@ function validateEntry(entry) {
         path.win32.isAbsolute(entry.name)) throw scanError('UNSAFE_NATIVE_DIRECTORY_ENTRY');
 }
 
-module.exports = { scanSelection, LIMITS };
+module.exports = { scanSelection, LIMITS, isExcluded };

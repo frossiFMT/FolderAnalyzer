@@ -1,1 +1,22 @@
+# Runtime Electron (si distribuisce come zip su GitHub Releases, non nel repository)
 FolderAnalyzer.exe
+*.dll
+*.pak
+*.bin
+*.dat
+LICENSES.chromium.html
+version
+locales/
+
+# Backup e file temporanei
+*.backup-*
+*.bak
+*.zip
+
+# Dipendenze e cartelle di build
+node_modules/
+dist/
+build/
+
+# Eccezione: l'helper nativo serve all'app ed è piccolo
+!resources/app/native/FolderAnalyzer.NativeHelper.exe
