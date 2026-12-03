@@ -72,11 +72,19 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
 13. **File dentro le cartelle extra + "Sposta file"** (azione `move-files`): ogni voce `extra` ha
     `containedFiles` = file **diretti** della cartella (`core.js` `appendExtraTree`; validato in
     `authoritative-planner.js`, ammesso solo sugli extra). La riga mostra "contiene N file" e un
-    menu "Sposta file in…" con le cartelle `match` della stessa commessa (anche sulle righe extra
-    annidate). Lato main: elenco file ricavato dall'analisi, destinazione deve essere una `match`,
+    menu "Sposta file in…" con le cartelle `match` della stessa commessa. Lato main: elenco file ricavato dall'analisi, destinazione deve essere una `match`,
     un file per `move-directory-no-replace` (l'helper nativo sposta anche i file, verificato);
     nome già presente nella destinazione → saltato e riportato (`skippedFiles`), mai sovrascritto.
     La cartella extra resta anche se vuota (si elimina con "Elimina selezionati").
+    **Regola "un livello sotto"** (aggiornata): dalla cartella extra si spostano i file diretti
+    **e le sottocartelle dirette intere** (con tutto il loro contenuto), senza scendere più in
+    basso. Il controllo "Sposta contenuto in…" / "Sposta N cartelle e M file" è solo sulla riga
+    extra principale (le righe annidate non hanno pulsanti). Lato main `foldersToMove` = voci
+    `extra` figlie dirette (quindi una sottocartella ignorata non si sposta), identità presa da
+    `job.targetTree`; cartella omonima già nella destinazione → saltata (`kind:'folder'`), mai
+    unita. Risposta: `movedFiles`, `movedFolders`, `movedFolderNames`, `skippedFiles`.
+    Nota: una sottocartella spostata dentro una cartella del template verrà segnalata come
+    extra lì alla prossima analisi, se non è prevista dal template.
 14. **"Ignora" su ogni correzione** (pulsante generico `appendIgnoreButton` nel renderer, tabella
     principale e pannello "Cartelle macchina"). `ignore-store.js` ha 4 tipi (`IgnoreStore.KINDS`):
     `extra` e `missing` (valgono anche per il sottoalbero), `content-warning` e `rename` (solo la

@@ -148,16 +148,16 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
   const job=session.artifact.jobs.find(j=>j.jobId===q.jobId);
   if(!job)throw coded('STALE_JOB_SELECTION');
 
-  let extraEntry=null,renameSource=null,renameTarget=null,filesToMove=null;
+  let extraEntry=null,renameSource=null,renameTarget=null,filesToMove=null,foldersToMove=[];
   if(isExtraAction){
    extraEntry=job.comparison.entries.find(en=>en.status==='extra'&&(en.actualPathSegments||[]).join('\\')===q.extraRelative);
    if(!extraEntry)throw coded('STALE_ANALYSIS_SESSION');
    if(q.manualAction==='move-files'){
-    // The files are exactly the ones the analysis saw directly in this extra folder (never a
-    // client-supplied list), and the destination must be a folder the analysis found conforming
-    // ('match') in the same job -- so files can only land in a real, correct template folder.
+    // What moves is exactly what the analysis saw directly inside this extra folder (never a
+    // client-supplied list): its direct files, plus its direct subfolders as whole units (see
+    // below, foldersToMove). The destination must be a folder the analysis found conforming
+    // ('match') in the same job -- so content can only land in a real, correct template folder.
     filesToMove=Array.isArray(extraEntry.containedFiles)?extraEntry.containedFiles.filter(name=>typeof name==='string'&&SEGMENT.test(name)):[];
-    if(!filesToMove.length)throw coded('NO_FILES_TO_MOVE');
     const destinationEntry=job.comparison.entries.find(en=>en.status==='match'&&(en.actualPathSegments||[]).join('\\')===q.folderRelative);
     if(!destinationEntry)throw coded('STALE_ANALYSIS_SESSION');
    }
@@ -215,6 +215,16 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
   if(isExtraAction){
    extraNode=walk(q.extraRelative.split('\\'));
    if(!extraNode)throw coded('STALE_ANALYSIS_SESSION');
+   if(q.manualAction==='move-files'){
+    // Rule: stop one level below the extra folder. Direct files move one by one, direct
+    // subfolders move as whole units (with everything inside them); nothing deeper is
+    // looked at individually. Their identities come from the analysis-time tree.
+    // Only subfolders that are themselves 'extra' entries of this analysis (same list the user
+    // sees: an ignored subfolder is not there and is not moved).
+    const depth=q.extraRelative.split('\\').length;
+    foldersToMove=job.comparison.entries.filter(en=>en.status==='extra'&&Array.isArray(en.actualPathSegments)&&en.actualPathSegments.length===depth+1&&en.actualPathSegments.slice(0,depth).join('\\')===q.extraRelative).map(en=>en.actualPathSegments[depth]).filter(name=>SEGMENT.test(name)&&extraNode.children&&extraNode.children[name]&&extraNode.children[name].identity).sort((a,b)=>a.localeCompare(b));
+    if(!filesToMove.length&&!foldersToMove.length)throw coded('NO_FILES_TO_MOVE');
+   }
   }else if(q.manualAction==='rename-folder'||(q.manualAction==='rename-entry'&&q.folderRelative!=='')){
    renameFolderNode=walk(renameSource.split('\\'));
    if(!renameFolderNode)throw coded('STALE_ANALYSIS_SESSION');
@@ -299,7 +309,7 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
    const compiler=new AuthoritativeCompilerClass({adapter,resolveTarget:async(id,ownerId)=>{if(ownerId!==session.plan.provenance.ownerId)throw coded('SELECTION_OWNER_MISMATCH');return registry.resolveInternal(id,{...owner,role:'target'})},probeCapability:token=>adapter.probeRootToken(token)});
    const at=value=>relativeRoot?`${relativeRoot}\\${value}`:value;
    const intentions=[];
-   let skippedFiles=[];
+   let skippedFiles=[];const movedFolderNames=[];
    if(q.manualAction==='move-files'){
     // One no-replace move per file (the native moveNoReplace works on files as well and keeps
     // the file's NTFS identity). A name that already exists in the destination is checked live
@@ -314,10 +324,19 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
      try{live=await compiler.identity(target.nativeToken,at(source))}catch(error){if(error&&(error.semanticCode||error.code)==='NOT_FOUND'){skippedFiles.push({name,reason:'missing'});continue}throw error}
      intentions.push({action:'move-directory-no-replace',source,target:destination,preconditionId:stableId([q.jobId,'manual-move-file',source,destination,q.nonce]),evidence:{sourceIdentity:live.identity,destinationExpected:'absent',comparisonVersion:1}});
     }
+    // Direct subfolders: one no-replace move each, the whole subtree travels with it. The
+    // identity is the analysis-time one, re-verified live by the compiler before moving. A
+    // folder with the same name already in the destination is skipped (never merged).
+    for(const name of foldersToMove){
+     const source=`${q.extraRelative}\\${name}`,destination=`${q.folderRelative}\\${name}`;
+     if(!(await compiler.absent(target.nativeToken,at(destination)))){skippedFiles.push({name,reason:'exists',kind:'folder'});continue}
+     intentions.push({action:'move-directory-no-replace',source,target:destination,preconditionId:stableId([q.jobId,'manual-move-subfolder',source,destination,q.nonce]),evidence:{sourceIdentity:extraNode.children[name].identity,destinationExpected:'absent',comparisonVersion:1}});
+     movedFolderNames.push(name);
+    }
     if(!intentions.length){
      try{diagnosticLog({ts:new Date().toISOString(),mode:'manual-action-summary',manualAction:'move-files',jobId:q.jobId,extraRelative:q.extraRelative,folderRelative:q.folderRelative,moved:0,skipped:skippedFiles})}catch{}
-     progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:0,active:null,completed:0,failed:0,conflicts:0,remaining:0,activity:'Nessun file spostato'});
-     return freeze({total:1,completed:1,failed:0,conflicts:0,remaining:0,status:'completed',active:null,current:null,jobs:[{name:job.displayName,ok:true,manual:[],conflicts:0}],mode:'alignment',movedFiles:0,skippedFiles});
+     progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',total:0,active:null,completed:0,failed:0,conflicts:0,remaining:0,activity:'Nessun elemento spostato'});
+     return freeze({total:1,completed:1,failed:0,conflicts:0,remaining:0,status:'completed',active:null,current:null,jobs:[{name:job.displayName,ok:true,manual:[],conflicts:0}],mode:'alignment',movedFiles:0,movedFolders:0,skippedFiles});
     }
    }else if(q.manualAction==='trash'){
     const HOLDING='_Da eliminare';
@@ -356,7 +375,7 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
    const out=await compiled.run({isCancelled:()=>r.cancelPending,progress:value=>progress(r,{operationId:r.operationId,mode:'alignment',phase:'align',...value})});
    try{diagnosticLog({ts:new Date().toISOString(),mode:'manual-action-summary',manualAction:q.manualAction,jobId:q.jobId,extraRelative:q.extraRelative||null,missingRelative:q.missingRelative||null,folderRelative:q.folderRelative||null,oldName:q.oldName||null,targetName:q.targetName||null,out})}catch{}
    await cleanupHousekeeping(target.rootPath,out);
-   if(q.manualAction==='move-files')return freeze({...out,mode:'alignment',movedFiles:out.status==='completed'?intentions.length:0,skippedFiles});
+   if(q.manualAction==='move-files')return freeze({...out,mode:'alignment',movedFiles:out.status==='completed'?intentions.length-movedFolderNames.length:0,movedFolders:out.status==='completed'?movedFolderNames.length:0,movedFolderNames:out.status==='completed'?movedFolderNames.slice():[],skippedFiles});
    return freeze({...out,mode:'alignment'});
   });
  });
