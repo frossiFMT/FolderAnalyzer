@@ -35,6 +35,12 @@ class RealAnalysisEngine {
             if (entry.status === 'extra') return !this.ignoreStore.isIgnored(jobId, relative);
             // "Accetta": a content warning the user reviewed and accepted as-is.
             if (entry.status === 'content-warning') return !this.ignoreStore.isIgnored(jobId, relative, 'content-warning');
+            // A missing folder the user chose not to create (keyed by its template path, which,
+            // unlike fixPathSegments, doesn't change when a parent gets renamed): dropped from the
+            // report AND from the alignment plan, so "Allinea" won't create it either.
+            if (entry.status === 'missing') return !this.ignoreStore.isIgnored(jobId, (entry.expectedPathSegments || []).join('\\'), 'missing');
+            // A proposed rename the user chose to leave as is ('.' = the job folder itself).
+            if (entry.status === 'rename-suggested') return !this.ignoreStore.isIgnored(jobId, relative || '.', 'rename');
             return true;
         });
         if (entries.length === compared.entries.length) return compared;

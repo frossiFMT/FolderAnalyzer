@@ -75,7 +75,7 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
   if(!ignoreStore)throw coded('IGNORE_STORE_UNAVAILABLE');
   await ignoreStore.load();
   const kind=q.kind===undefined?'extra':q.kind;
-  if(!['extra','content-warning'].includes(kind))throw coded('INVALID_REQUEST');
+  if(!['extra','content-warning','missing','rename'].includes(kind))throw coded('INVALID_REQUEST');
   const extraKeys=q.kind===undefined?0:1;
   if(q.action==='list'){
    if(Object.keys(q).length!==3+extraKeys)throw coded('INVALID_REQUEST');

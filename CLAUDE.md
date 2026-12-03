@@ -77,6 +77,19 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     un file per `move-directory-no-replace` (l'helper nativo sposta anche i file, verificato);
     nome già presente nella destinazione → saltato e riportato (`skippedFiles`), mai sovrascritto.
     La cartella extra resta anche se vuota (si elimina con "Elimina selezionati").
+14. **"Ignora" su ogni correzione** (pulsante generico `appendIgnoreButton` nel renderer, tabella
+    principale e pannello "Cartelle macchina"). `ignore-store.js` ha 4 tipi (`IgnoreStore.KINDS`):
+    `extra` e `missing` (valgono anche per il sottoalbero), `content-warning` e `rename` (solo la
+    cartella esatta). Le mancanti sono indicizzate col percorso del template
+    (`expectedPathSegments`), le rinomine col percorso attuale (`.` = cartella commessa).
+    `analysis-engine.js` le toglie dalle voci → la conformità sale e "Allinea" non le applica.
+    Pannello rinominato "Correzioni ignorate e avvisi accettati" (pulsante "Ripristina").
+15. **Niente ricalcolo automatico**: dopo ogni azione (rinomine, Sposta file, Elimina, Accetta,
+    Ignora/Ripristina, Allinea) `afterAction()` mostra il pop-up "Ricalcola ora" / "Continua le
+    modifiche". Con "Continua" l'effetto viene applicato ai risultati a schermo (`applyLocally`),
+    la conformità ricalcolata con `Core.calculateMetrics` e `state.stale = true` (messaggio
+    "Risultati provvisori"). Con risultati provvisori "Allinea" rifà prima l'analisi, perché il
+    piano è quello calcolato all'ultima analisi. `showActionConfirm` accetta `cancelLabel`.
 
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.

@@ -191,6 +191,7 @@
                 if (headerEntry && headerStatus !== 'match') {
                     var headerBadge = doc.createElement('span'); headerBadge.className = 'status-badge status-' + String(headerStatus);
                     text(headerBadge, entryDetail(headerEntry)); heading.appendChild(headerBadge);
+                    appendIgnoreButton(heading, job, headerEntry);
                     // This specific naming problem (no hyphen between codice and numero) is
                     // never auto-renamed by "Allinea", unlike an ordinary subjob rename -- but,
                     // unlike before, the fix no longer has to happen by hand in Esplora risorse:
@@ -212,7 +213,7 @@
                                 var folderRelative = (headerEntry.actualPathSegments || []).join('\\');
                                 if (!folderRelative) return;
                                 var res = await runManualAction(job, 'rename-folder', { folderRelative: folderRelative });
-                                if (res) await run('analysis', null, true);
+                                if (res) await afterAction('Cartella rinominata in “' + headerEntry.renameTo + '”. Finché non ricalcoli, le righe al suo interno mostrano ancora il vecchio nome.', { jobId: job.jobId, update: function (entries) { return entries.map(function (e) { return e.status === 'rename-suggested' && (e.actualPathSegments || []).join('\\') === folderRelative ? Object.assign({}, e, { status: 'match' }) : e; }); } });
                             });
                             renameFolderRow.appendChild(renameFolderLabel); renameFolderRow.appendChild(renameFolderButton);
                             heading.appendChild(renameFolderRow);
@@ -232,6 +233,7 @@
                         var detailSpan = doc.createElement('span'); detailSpan.className = 'machine-folder-issue-detail'; text(detailSpan, entryDetail(entry));
                         appendWarningCheckbox(li, job, entry);
                         li.appendChild(status); li.appendChild(pathSpan); li.appendChild(detailSpan);
+                        appendIgnoreButton(li, job, entry);
                         appendFileRenameControls(li, job, entry);
                         ul.appendChild(li);
                     });
@@ -275,7 +277,9 @@
                         return;
                     }
                     var res = await runManualAction(job, 'rename-file', { folderRelative: folderRelative, oldName: file.name, targetName: targetName });
-                    if (res) await run('analysis', null, true);
+                    // The new name passed the folder's rule (checked again by the main process),
+                    // so the folder now has a valid file and its warning no longer applies.
+                    if (res) await afterAction('File “' + file.name + '” rinominato in “' + targetName + '”.', { jobId: job.jobId, update: function (entries) { return entries.filter(function (e) { return !(e.status === 'content-warning' && e.contentRule === entry.contentRule && (e.actualPathSegments || []).join('\\') === folderRelative); }); } });
                 });
                 row.appendChild(nameSpan); row.appendChild(input); row.appendChild(button); wrap.appendChild(row);
             });
@@ -349,11 +353,14 @@
                 var items = (result && result.items) || [];
                 while (list.firstChild) list.removeChild(list.firstChild);
                 text(countEl, items.length); hidden(panel, items.length === 0);
+                var KIND_LABELS = { extra: '  — extra ignorato', 'content-warning': '  — avviso file accettato', missing: '  — cartella mancante ignorata', rename: '  — rinomina ignorata' };
                 items.forEach(function (item) {
-                    var isWarning = item.kind === 'content-warning';
-                    var li = doc.createElement('li'), span = doc.createElement('span'); text(span, item.relative + (isWarning ? '  — avviso file accettato' : '  — extra ignorato'));
-                    var button = doc.createElement('button'); button.type = 'button'; button.className = 'button tiny ghost'; text(button, isWarning ? 'Ripristina avviso' : 'Includi di nuovo');
-                    button.addEventListener('click', async function () { var res = await runIgnoreExtra(job, item.relative, 'remove', isWarning ? 'content-warning' : undefined); if (res) { message('info', isWarning ? 'Avviso ripristinato. Rieseguo l’analisi…' : 'Cartella extra segnalata di nuovo. Rieseguo l’analisi…'); await run('analysis', null, true); } });
+                    var kind = KIND_LABELS[item.kind] ? item.kind : 'extra';
+                    var li = doc.createElement('li'), span = doc.createElement('span'); text(span, (item.relative === '.' ? job.rootName + ' (cartella commessa)' : item.relative) + KIND_LABELS[kind]);
+                    var button = doc.createElement('button'); button.type = 'button'; button.className = 'button tiny ghost'; text(button, 'Ripristina');
+                    // A restored correction can't be rebuilt on screen without re-analyzing: on
+                    // "Continua" it simply reappears at the next analysis.
+                    button.addEventListener('click', async function () { if (state.active) return; var res = await runIgnoreExtra(job, item.relative, 'remove', kind === 'extra' ? undefined : kind); if (res) { refreshIgnoredList(job); await afterAction('Correzione ripristinata: tornerà a essere segnalata e a contare nella conformità dalla prossima analisi.', null); } });
                     li.appendChild(span); li.appendChild(button); list.appendChild(li);
                 });
             } catch (error) { hidden(panel, true); }
@@ -389,9 +396,14 @@
                     });
                     cell.appendChild(renameButton);
                 }
+                appendIgnoreButton(cell, job, entry);
                 return cell;
             }
-            if (job && entry.status === 'content-warning') { appendWarningCheckbox(cell, job, entry); return cell; }
+            if (job && entry.status === 'rename-suggested') { appendIgnoreButton(cell, job, entry); return cell; }
+            if (job && entry.status === 'content-warning') { appendWarningCheckbox(cell, job, entry); appendIgnoreButton(cell, job, entry); return cell; }
+            // A missing folder: "Allinea" would create it; "Ignora" leaves it out (and its
+            // missing subfolders too) from both the conformità and the alignment plan.
+            if (job && entry.status === 'missing') { appendIgnoreButton(cell, job, entry); return cell; }
             if (!job || entry.status !== 'extra') return cell;
             var extraRelative = extraRelativeOf(entry);
             // Nested extra rows (inside another extra folder) get no delete/ignore controls --
@@ -410,11 +422,7 @@
                 checkLabel.appendChild(checkbox); cell.appendChild(checkLabel);
             }
             appendMoveFilesControls(cell, job, entry, extraRelative);
-            if (typeof api.ignoreExtra === 'function') {
-                var ignoreButton = doc.createElement('button'); ignoreButton.type = 'button'; ignoreButton.className = 'button tiny ghost'; text(ignoreButton, 'Ignora');
-                ignoreButton.addEventListener('click', async function () { var res = await runIgnoreExtra(job, extraRelative, 'add'); if (res) { message('success', 'Cartella extra ignorata. Rieseguo l’analisi…'); await run('analysis', null, true); } });
-                cell.appendChild(ignoreButton);
-            }
+            appendIgnoreButton(cell, job, entry);
             return cell;
         }
         // "Sposta file": the files sitting directly in an extra folder (entry.containedFiles) are
@@ -443,10 +451,10 @@
                 if (!ok) return;
                 var res = await runManualAction(job, 'move-files', { extraRelative: extraRelative, folderRelative: destination });
                 if (!res) return;
-                await run('analysis', null, true);
                 var moved = Number(res.movedFiles) || 0, skipped = Array.isArray(res.skippedFiles) ? res.skippedFiles : [];
                 var items = skipped.map(function (item) { return item.name + (item.reason === 'exists' ? ' — esiste già nella destinazione, non spostato' : ' — non più presente, non spostato'); });
-                await showActionConfirm({ title: 'Spostamento completato', intro: moved + ' file spostati in “' + destination + '”.' + (skipped.length ? ' ' + skipped.length + ' file non spostati:' : ''), items: items, confirmLabel: 'OK', info: true });
+                var remaining = skipped.filter(function (item) { return item.reason === 'exists'; }).map(function (item) { return item.name; });
+                await afterAction(moved + ' file spostati in “' + destination + '”.' + (skipped.length ? ' ' + skipped.length + ' file non spostati (elenco sotto).' : ''), { jobId: job.jobId, update: function (entries) { return entries.map(function (e) { return e.status === 'extra' && (e.actualPathSegments || []).join('\\') === extraRelative ? Object.assign({}, e, { containedFiles: remaining }) : e; }); } }, items);
             });
             picker.appendChild(select); picker.appendChild(moveButton); cell.appendChild(picker);
         }
@@ -476,6 +484,11 @@
                 if (!overlay || !body || !okBtn || !cancelBtn) { resolve(false); return; }
                 text(byId('action-confirm-title'), options.title || 'Conferma'); text(byId('action-confirm-intro'), options.intro || '');
                 text(okBtn, options.confirmLabel || 'Conferma'); okBtn.className = 'button ' + (options.danger ? 'danger' : 'success');
+                // The cancel button's own label (from index.html) is remembered once, so a dialog
+                // that renames it (options.cancelLabel) doesn't leak that label into the next one.
+                var defaultCancel = cancelBtn.getAttribute('data-default-label');
+                if (defaultCancel === null) { defaultCancel = cancelBtn.textContent; cancelBtn.setAttribute('data-default-label', defaultCancel); }
+                text(cancelBtn, options.cancelLabel || defaultCancel);
                 hidden(cancelBtn, !!options.info);
                 while (body.firstChild) body.removeChild(body.firstChild);
                 var list = doc.createElement('ul'); list.className = 'align-preview-list';
@@ -491,6 +504,70 @@
                 if (options.info) { if (typeof okBtn.focus === 'function') okBtn.focus(); }
                 else if (typeof cancelBtn.focus === 'function') cancelBtn.focus();
             });
+        }
+        // ---- Dopo ogni azione: "Ricalcola ora" oppure "Continua le modifiche" ----
+        // Nothing re-analyzes on its own any more: after every action the user decides. On
+        // "Continua" the action's effect is applied to the results on screen (localUpdate), the
+        // conformità is recomputed from those entries with core.js's own calculateMetrics -- so
+        // an ignored correction raises it straight away -- and the results are flagged as
+        // provisional (state.stale) until the next real analysis. "Allinea" always re-analyzes
+        // first while results are stale, since its plan was computed at analysis time.
+        function analysisJob(jobId) { return state.analysis && (state.analysis.jobs || []).filter(function (j) { return j && j.jobId === jobId; })[0] || null; }
+        function underPath(relative, prefix) { var a = String(relative).toLocaleLowerCase(), b = String(prefix).toLocaleLowerCase(); return a === b || a.indexOf(b + '\\') === 0; }
+        function showStaleNotice() { message('warning', 'Risultati provvisori: le modifiche fatte non sono ancora verificate sul disco. Premi “Avvia analisi” quando vuoi ricalcolare.'); }
+        function applyLocally(jobId, update) {
+            var job = analysisJob(jobId);
+            state.stale = true;
+            if (job && typeof update === 'function') {
+                job.entries = update(job.entries || []) || job.entries || [];
+                var core = typeof globalThis !== 'undefined' ? globalThis.FolderAnalyzerCore : null;
+                if (core && typeof core.calculateMetrics === 'function') job.metrics = core.calculateMetrics(job.entries);
+            }
+            if (state.analysis) { renderJobs(state.analysis); renderSelectedJob(state.analysis); renderAggregateView(state.analysis); }
+            showStaleNotice();
+        }
+        async function afterAction(summary, localUpdate, items) {
+            if (!ready()) return false;
+            if (!state.analysis) { await run('analysis', null, true); return true; }
+            var recalc = await showActionConfirm({ title: 'Operazione completata', intro: summary + ' Vuoi ricalcolare ora l’analisi oppure continuare con altre modifiche e ricalcolare dopo?', items: items || [], confirmLabel: 'Ricalcola ora', cancelLabel: 'Continua le modifiche', danger: false });
+            if (recalc) { await run('analysis', null, true); return true; }
+            applyLocally(localUpdate && localUpdate.jobId, localUpdate && localUpdate.update);
+            return false;
+        }
+        // ---- "Ignora" su ogni correzione proposta ----
+        // Each anomaly kind maps to an ignore-store kind (ignore-store.js): extra / missing match
+        // their whole subtree, content-warning / rename only the exact folder. Missing folders
+        // are keyed by their template path, renames by the current path ('.' = job folder).
+        function ignoreTargetOf(entry) {
+            if (!entry) return null;
+            var actual = (entry.actualPathSegments || []).join('\\');
+            if (entry.status === 'extra') return { kind: 'extra', relative: actual };
+            if (entry.status === 'content-warning') return { kind: 'content-warning', relative: actual };
+            if (entry.status === 'missing') return { kind: 'missing', relative: (entry.expectedPathSegments || []).join('\\') };
+            if (entry.status === 'rename-suggested') return { kind: 'rename', relative: actual || '.' };
+            return null;
+        }
+        function entryMatchesIgnore(entry, target) {
+            var own = ignoreTargetOf(entry);
+            if (!own || own.kind !== target.kind) return false;
+            if (target.kind === 'extra' || target.kind === 'missing') return underPath(own.relative, target.relative);
+            return own.relative.toLocaleLowerCase() === target.relative.toLocaleLowerCase();
+        }
+        var IGNORE_SUMMARIES = { extra: 'Cartella extra ignorata.', 'content-warning': 'Avviso file ignorato.', missing: 'Cartella mancante ignorata: non verrà creata con “Allinea”.', rename: 'Rinomina ignorata: la cartella mantiene il nome attuale.' };
+        function appendIgnoreButton(container, job, entry) {
+            if (!job || typeof api.ignoreExtra !== 'function') return;
+            var target = ignoreTargetOf(entry); if (!target || !target.relative) return;
+            var button = doc.createElement('button'); button.type = 'button'; button.className = 'button tiny ghost'; text(button, 'Ignora');
+            button.title = 'Non applicare questa correzione: non conterà più nella conformità. Si può ripristinare da “Correzioni ignorate e avvisi accettati”.';
+            button.addEventListener('click', async function (event) {
+                if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+                if (state.active) return;
+                var res = await runIgnoreExtra(job, target.relative, 'add', target.kind === 'extra' ? undefined : target.kind);
+                if (!res) return;
+                refreshIgnoredList(job);
+                await afterAction(IGNORE_SUMMARIES[target.kind] + ' (' + (target.relative === '.' ? job.rootName : target.relative) + ')', { jobId: job.jobId, update: function (entries) { return entries.filter(function (e) { return !entryMatchesIgnore(e, target); }); } });
+            });
+            container.appendChild(button);
         }
         function showOutcome(title, lines) { return showActionConfirm({ title: title, intro: '', items: lines, confirmLabel: 'OK', danger: false, info: true }); }
         function failureCode(result) {
@@ -515,8 +592,15 @@
                 outcome = Number(result && result.failed) ? { ok: false, text: errorMessage({ code: failureCode(result) }) + ' (codice ' + failureCode(result) + ')' } : { ok: true };
             } catch (error) { outcome = { ok: false, text: errorMessage(error) + ' [' + String(error && error.message || '').slice(-120) + ']' }; }
             finally { if (generation === state.generation) { state.active = null; lock(false); } }
-            if (outcome.ok && ready()) await run('analysis', null, true);
             if (!ready()) outcome.text = (outcome.text ? outcome.text + ' ' : '') + 'Seleziona di nuovo la cartella della commessa.';
+            // Success: one dialog, which also offers "Ricalcola ora" / "Continua" (afterAction
+            // re-analyzes straight away when the job folder itself was renamed in single mode,
+            // since the previous results then belong to a selection that no longer exists).
+            if (outcome.ok && ready()) {
+                message('success', 'Cartella rinominata in “' + newName + '”.');
+                await afterAction('Cartella rinominata in “' + newName + '”.' + (outcome.text ? ' ' + outcome.text : '') + ' Finché non ricalcoli, le righe al suo interno mostrano ancora il vecchio nome.', { jobId: job.jobId, update: function (entries) { return entries.map(function (e) { var rel = (e.actualPathSegments || []).join('\\'); return e.status === 'rename-suggested' && rel === folderRelative ? Object.assign({}, e, { status: 'match' }) : e; }); } });
+                return;
+            }
             await showOutcome(outcome.ok ? 'Rinomina completata' : 'Rinomina non riuscita', [outcome.ok ? 'Nuovo nome: “' + newName + '”' + (outcome.text ? ' — ' + outcome.text : '') : outcome.text]);
             message(outcome.ok ? 'success' : 'error', outcome.ok ? 'Cartella rinominata in “' + newName + '”.' : 'Rinomina non riuscita: ' + outcome.text);
         }
@@ -541,8 +625,10 @@
                 }
                 finishProgress('alignment', { total: items.length, completed: done, failed: failures.length, conflicts: 0, status: failures.length ? 'failed' : 'completed' });
             } finally { if (generation === state.generation) { state.active = null; lock(false); } }
-            await run('analysis', null, true);
-            message(failures.length ? 'warning' : 'success', failures.length ? ('Eliminati ' + done + ' su ' + items.length + '. Non eliminati: ' + failures.join('; ')) : ('Eliminat' + (done === 1 ? 'o 1 elemento.' : 'i ' + done + ' elementi.')));
+            var deleted = items.filter(function (item) { return failures.every(function (failure) { return failure !== item && failure.indexOf(item + ' (') !== 0; }); });
+            var deleteSummary = failures.length ? ('Eliminati ' + done + ' su ' + items.length + '. Non eliminati: ' + failures.join('; ')) : ('Eliminat' + (done === 1 ? 'o 1 elemento.' : 'i ' + done + ' elementi.'));
+            message(failures.length ? 'warning' : 'success', deleteSummary);
+            await afterAction(deleteSummary, { jobId: job.jobId, update: function (entries) { return entries.filter(function (e) { return !(e.status === 'extra' && deleted.some(function (item) { return underPath(extraRelativeOf(e), item); })); }); } });
             return { done: done, failed: failures.length };
         }
         // ---- Avvisi "Contenuto file da verificare": selezione + "Accetta selezionati" ----
@@ -582,20 +668,21 @@
             if (!job || !ready() || state.active || typeof api.ignoreExtra !== 'function') return null;
             var items = Object.keys(selectedWarningsFor(job)).sort(function (a, b) { return a.localeCompare(b, 'it-IT'); });
             if (!items.length) return null;
-            var ok = await showActionConfirm({ title: 'Accetta avvisi', intro: 'Questi avvisi verranno considerati verificati e non conteranno più nella conformità. Potrai ripristinarli da “Extra ignorati e avvisi accettati”.', items: items, confirmLabel: 'Accetta e ricalcola', danger: false });
+            var ok = await showActionConfirm({ title: 'Accetta avvisi', intro: 'Questi avvisi verranno considerati verificati e non conteranno più nella conformità. Potrai ripristinarli da “Correzioni ignorate e avvisi accettati”.', items: items, confirmLabel: 'Accetta', danger: false });
             if (!ok) return null;
-            var failures = [];
+            var failures = [], accepted = [];
             for (var i = 0; i < items.length; i++) {
                 try {
                     var result = await api.ignoreExtra({ action: 'add', kind: 'content-warning', jobId: job.jobId, jobDisplayName: job.rootName, relative: items[i] });
                     if (!safeIgnoreResult(result)) throw Object.assign(Error('UNSAFE_RENDERER_RESULT'), { code: 'UNSAFE_RENDERER_RESULT' });
-                    delete selectedWarningsFor(job)[items[i]];
+                    delete selectedWarningsFor(job)[items[i]]; accepted.push(items[i]);
                 } catch (error) { failures.push(items[i] + ' (' + errorMessage(error) + ')'); }
             }
-            await run('analysis', null, true);
-            if (failures.length) message('warning', 'Alcuni avvisi non sono stati accettati: ' + failures.join('; '));
-            else message('success', (items.length === 1 ? 'Avviso accettato' : items.length + ' avvisi accettati') + '. Conformità ricalcolata.');
-            return { accepted: items.length - failures.length };
+            refreshIgnoredList(job);
+            var acceptSummary = failures.length ? 'Alcuni avvisi non sono stati accettati: ' + failures.join('; ') : (accepted.length === 1 ? 'Avviso accettato.' : accepted.length + ' avvisi accettati.');
+            message(failures.length ? 'warning' : 'success', acceptSummary);
+            await afterAction(acceptSummary, { jobId: job.jobId, update: function (entries) { return entries.filter(function (e) { return !(e.status === 'content-warning' && accepted.indexOf(warningRelativeOf(e)) >= 0); }); } });
+            return { accepted: accepted.length };
         }
         function renderSelectedJob(report) {
             var job = (report.jobs || [])[state.activeJobIndex], metrics = job && job.metrics || {}, score = job ? jobScore(job) : 100;
@@ -606,7 +693,7 @@
             // section (renderMachineFolders, below) grouped by machine folder -- excluded here
             // so they aren't shown twice. 'extra' entries always keep role:'extra' regardless of
             // where they sit (core.js's appendExtraTree hardcodes it), so unexpected folders
-            // found inside a machine folder still show here, right where their Abbina/Ignora/
+            // found inside a machine folder still show here, right where their Sposta file/Ignora/
             // Sposta actions live.
             var allEntries = ((job && job.entries) || []).filter(function (entry) { return !isMachineFolderEntry(entry); });
             var searchQuery = (state.search || '').trim().toLowerCase();
@@ -686,7 +773,7 @@
                 var result = mode === 'alignment' ? await api.align(alignRequest) : await api.analyze({ templateSelectionId: state.selections.template.selectionId, targetSelectionId: state.selections.target.selectionId, mode: 'auto' });
                 if (generation !== state.generation || state.active !== mode) return null;
                 if (!publicSafe(result)) throw Object.assign(Error('UNSAFE_RENDERER_RESULT'), { code: 'UNSAFE_RENDERER_RESULT' });
-                if (mode === 'analysis') { var previousJobId = activeJob && activeJob.jobId; state.analysis = clone(result); state.canAlign = result.status === 'completed' && result.canAlign === true; renderReport(result, previousJobId); }
+                if (mode === 'analysis') { var previousJobId = activeJob && activeJob.jobId; state.stale = false; state.analysis = clone(result); state.canAlign = result.status === 'completed' && result.canAlign === true; renderReport(result, previousJobId); }
                 finishProgress(mode, result);
                 var cancelled = result && result.status === 'cancelled', failed = Number(result && result.failed) || 0;
                 var counts = 'Completate ' + (Number(result.completed) || 0) + ', fallite ' + failed + ', rimanenti ' + (Number(result.remaining) || 0) + '.';
@@ -747,8 +834,18 @@
         // preload lacks previewAlign, degrade to the old immediate behaviour rather than blocking.
         async function confirmAndAlign(scope) {
             if (!ready() || state.active) return null;
+            // The alignment plan was computed at the last analysis: with provisional results
+            // (changes or "Ignora" made without re-analyzing) it would no longer match what's on
+            // screen -- e.g. still create a missing folder the user has just ignored. Re-analyze
+            // first, then go on with the preview of the fresh plan.
+            if (state.stale) {
+                message('info', 'I risultati sono provvisori: ricalcolo l’analisi prima di allineare…');
+                var fresh = await run('analysis', null, true);
+                if (!fresh || fresh.status !== 'completed') return null;
+            }
             if (!state.canAlign) { message('info', 'Nessuna azione di allineamento automatico disponibile per la selezione corrente. Controlla la tabella “Anomalie e struttura”: gli elementi elencati richiedono una verifica manuale.'); return null; }
-            if (typeof api.previewAlign !== 'function') { var direct = await run('alignment', scope); if (direct && direct.status !== 'cancelled') await run('analysis', null, true); return direct; }
+            var alignedNote = 'Allineamento terminato. Finché non ricalcoli, la tabella mostra ancora le anomalie che l’allineamento ha già corretto.';
+            if (typeof api.previewAlign !== 'function') { var direct = await run('alignment', scope); if (direct && direct.status !== 'cancelled') await afterAction(alignedNote, null); return direct; }
             var activeJob = state.analysis && (state.analysis.jobs || [])[state.activeJobIndex];
             var request = scope === 'all' ? { mode: 'all' } : { mode: 'selected', jobId: activeJob && activeJob.jobId };
             var preview;
@@ -759,7 +856,7 @@
             var confirmed = await showAlignPreview(preview);
             if (!confirmed) { message('info', 'Allineamento annullato: nessuna modifica applicata.'); return null; }
             var res = await run('alignment', scope);
-            if (res && res.status !== 'cancelled') await run('analysis', null, true);
+            if (res && res.status !== 'cancelled') await afterAction(alignedNote, null);
             return res;
         }
         async function select(role) {
