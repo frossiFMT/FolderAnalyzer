@@ -544,7 +544,13 @@
 
     function appendExtraTree(entries, name, node, actualParentPath, role) {
         var actualPath = actualParentPath.concat(name);
-        entries.push(makeEntry('extra', null, name, null, actualPath, role || 'extra'));
+        var entry = makeEntry('extra', null, name, null, actualPath, role || 'extra');
+        // The files sitting directly in this extra folder (not in its subfolders: each
+        // subfolder gets its own extra entry with its own list). Shown in the interface
+        // and used by the "move-files" manual action, which moves exactly these files
+        // into a conforming folder of the same job (ipc-controller.js).
+        entry.containedFiles = node && Array.isArray(node.containedFiles) ? node.containedFiles.slice() : [];
+        entries.push(entry);
         var map = childMap(node);
         childNames(node).forEach(function (childName) {
             appendExtraTree(entries, childName, map[childName], actualPath, role || 'extra');

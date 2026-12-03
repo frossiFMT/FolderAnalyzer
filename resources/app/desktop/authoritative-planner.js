@@ -48,7 +48,13 @@ function validateTree(node, seen, prefix) {
 }
 
 function comparisonEntry(entry) {
-    exact(entry, ['type', 'status', 'role', 'name', 'expectedName', 'actualName', 'pathSegments', 'expectedPathSegments', 'actualPathSegments', 'fixPathSegments', 'renameTo', 'contentRule', 'detail', 'files'], 'INVALID_COMPARISON_ENTRY');
+    exact(entry, ['type', 'status', 'role', 'name', 'expectedName', 'actualName', 'pathSegments', 'expectedPathSegments', 'actualPathSegments', 'fixPathSegments', 'renameTo', 'contentRule', 'detail', 'files', 'containedFiles'], 'INVALID_COMPARISON_ENTRY');
+    // Only 'extra' entries carry containedFiles (core.js's appendExtraTree): the direct files
+    // the "move-files" manual action may move, so they are validated as real path segments.
+    if (Object.hasOwn(entry, 'containedFiles')) {
+        if (entry.status !== 'extra' || !Array.isArray(entry.containedFiles) || entry.containedFiles.length > 512) fail('INVALID_COMPARISON_ENTRY');
+        for (const name of entry.containedFiles) relativeSegments([name]);
+    }
     const contentWarning = entry.status === 'content-warning';
     if (contentWarning) {
         if (entry.type !== 'content-validation' || entry.role !== 'content' || !['plc-file', 'schema-file'].includes(entry.contentRule) || typeof entry.detail !== 'string' || !entry.detail.trim() || entry.detail.length > 1000 || /[\u0000-\u001F\u007F-\u009F]/.test(entry.detail)) fail('INVALID_COMPARISON_ENTRY');

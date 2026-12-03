@@ -5,8 +5,9 @@ const path = require('node:path');
 const LIMITS = Object.freeze({ maxEntries: 10000, maxDepth: 64, maxBatch: 512 });
 
 // File di servizio che non fanno parte della struttura da analizzare (es. il documento
-// "Regole di nomenclatura"). Il confronto ignora maiuscole, estensione, spazi, '_' , '-' e '.'.
-const EXCLUDED_NAMES = Object.freeze(['regoledinomenclatura']);
+// "Regole di nomenclatura", anche nella forma senza "di": "Regole Nomenclatura.txt").
+// Il confronto ignora maiuscole, estensione, spazi, '_' , '-' e '.'.
+const EXCLUDED_NAMES = Object.freeze(['regoledinomenclatura', 'regolenomenclatura']);
 
 function isExcluded(name) {
     const base = String(name).replace(/\.[^.]*$/, '');

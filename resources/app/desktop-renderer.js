@@ -47,6 +47,7 @@
             OPEN_FOLDER_FAILED: 'Non è stato possibile aprire la cartella in Esplora risorse. Potrebbe essere stata spostata o rinominata: esegui di nuovo l’analisi.',
             OPEN_FOLDER_UNAVAILABLE: 'Questa versione dell’app non può aprire cartelle in Esplora risorse.',
             INVALID_PLC_FILENAME: 'Il nuovo nome del file PLC non rispetta la regola: deve iniziare con il codice commessa e contenere una data nel formato YYYY-MM-DD. Nessun file è stato rinominato.',
+            NO_FILES_TO_MOVE: 'La cartella non contiene file da spostare. Esegui di nuovo l’analisi.',
             INVALID_SCHEMA_FILENAME: 'Il nuovo nome del file in 50. Schema deve terminare con .pdf, .sch o .sh. Nessun file è stato rinominato.'
         };
         return messages[code] || 'L’operazione non è riuscita. Codice: ' + code + '.';
@@ -118,6 +119,11 @@
             var detail = labels[entry.status] || entry.status || 'Esito';
             if (entry.renameTo) detail += ': ' + entry.renameTo;
             if (entry.contentRule) detail += ' · avviso file: ' + entry.contentRule;
+            // Direct files of an extra folder (core.js's appendExtraTree): flagged in the row so
+            // they're not lost when the folder gets deleted; "Sposta file" moves them.
+            if (entry.status === 'extra' && Array.isArray(entry.containedFiles) && entry.containedFiles.length) {
+                detail += ' · contiene ' + entry.containedFiles.length + (entry.containedFiles.length === 1 ? ' file' : ' file');
+            }
             return detail;
         }
         // "Cartella macchina" = a Cdddd-dd branch under the job root (core.js tags its own
@@ -387,8 +393,15 @@
             }
             if (job && entry.status === 'content-warning') { appendWarningCheckbox(cell, job, entry); return cell; }
             if (!job || entry.status !== 'extra') return cell;
-            if (isNestedExtra(entry, job.entries)) { var note = doc.createElement('span'); note.className = 'actions-note'; text(note, 'Incluso nella cartella superiore'); cell.appendChild(note); return cell; }
             var extraRelative = extraRelativeOf(entry);
+            // Nested extra rows (inside another extra folder) get no delete/ignore controls --
+            // those act on the whole top-level subtree -- but they DO get "Sposta file": each
+            // folder's direct files are listed and moved from its own row.
+            if (isNestedExtra(entry, job.entries)) {
+                var note = doc.createElement('span'); note.className = 'actions-note'; text(note, 'Incluso nella cartella superiore'); cell.appendChild(note);
+                appendMoveFilesControls(cell, job, entry, extraRelative);
+                return cell;
+            }
             if (typeof api.manualAction === 'function') {
                 var selection = selectedExtrasFor(job);
                 var checkLabel = doc.createElement('label'); checkLabel.className = 'select-extra'; checkLabel.title = 'Seleziona per “Elimina selezionati”';
@@ -396,24 +409,46 @@
                 checkbox.addEventListener('change', function () { if (checkbox.checked) selection[extraRelative] = true; else delete selection[extraRelative]; renderBulkBar(job); });
                 checkLabel.appendChild(checkbox); cell.appendChild(checkLabel);
             }
-            var missingEntries = (job.entries || []).filter(function (e) { return e.status === 'missing'; });
-            if (typeof api.manualAction === 'function') {
-                if (missingEntries.length) {
-                    var picker = doc.createElement('span'); picker.className = 'pair-picker';
-                    var select = doc.createElement('select'); select.className = 'pair-select'; select.setAttribute('aria-label', 'Scegli la cartella mancante da abbinare');
-                    var placeholder = doc.createElement('option'); placeholder.value = ''; text(placeholder, 'Abbina a…'); select.appendChild(placeholder);
-                    missingEntries.forEach(function (missingItem) { var option = doc.createElement('option'); option.value = missingRelativeOf(missingItem); text(option, entryPath(job, missingItem, 'single')); select.appendChild(option); });
-                    var pairButton = doc.createElement('button'); pairButton.type = 'button'; pairButton.className = 'button tiny secondary'; text(pairButton, 'Abbina');
-                    pairButton.addEventListener('click', async function () { if (!select.value) { message('info', 'Scegli prima la cartella mancante da abbinare.'); return; } var res = await runManualAction(job, 'pair', { extraRelative: extraRelative, missingRelative: select.value }); if (res) await run('analysis', null, true); });
-                    picker.appendChild(select); picker.appendChild(pairButton); cell.appendChild(picker);
-                }
-            }
+            appendMoveFilesControls(cell, job, entry, extraRelative);
             if (typeof api.ignoreExtra === 'function') {
                 var ignoreButton = doc.createElement('button'); ignoreButton.type = 'button'; ignoreButton.className = 'button tiny ghost'; text(ignoreButton, 'Ignora');
                 ignoreButton.addEventListener('click', async function () { var res = await runIgnoreExtra(job, extraRelative, 'add'); if (res) { message('success', 'Cartella extra ignorata. Rieseguo l’analisi…'); await run('analysis', null, true); } });
                 cell.appendChild(ignoreButton);
             }
             return cell;
+        }
+        // "Sposta file": the files sitting directly in an extra folder (entry.containedFiles) are
+        // moved into a conforming folder of the same job picked from the list ('match' rows that
+        // exist on disk). ipc-controller.js re-derives the file list and re-checks the destination;
+        // a file whose name already exists there is skipped and reported, never overwritten. The
+        // extra folder stays where it is (delete it afterwards with "Elimina selezionati").
+        function appendMoveFilesControls(cell, job, entry, extraRelative) {
+            var files = Array.isArray(entry.containedFiles) ? entry.containedFiles : [];
+            if (!files.length || typeof api.manualAction !== 'function') return;
+            var destinations = (job.entries || []).filter(function (e) {
+                if (e.status !== 'match' || !Array.isArray(e.actualPathSegments) || !e.actualPathSegments.length) return false;
+                var rel = e.actualPathSegments.join('\\');
+                return rel !== extraRelative && rel.indexOf(extraRelative + '\\') !== 0;
+            });
+            if (!destinations.length) return;
+            var picker = doc.createElement('span'); picker.className = 'pair-picker';
+            var select = doc.createElement('select'); select.className = 'pair-select'; select.setAttribute('aria-label', 'Scegli la cartella in cui spostare i file di ' + extraRelative);
+            var placeholder = doc.createElement('option'); placeholder.value = ''; text(placeholder, 'Sposta file in…'); select.appendChild(placeholder);
+            destinations.forEach(function (destination) { var option = doc.createElement('option'); option.value = destination.actualPathSegments.join('\\'); text(option, entryPath(job, destination, 'single')); select.appendChild(option); });
+            var moveButton = doc.createElement('button'); moveButton.type = 'button'; moveButton.className = 'button tiny secondary'; text(moveButton, 'Sposta ' + files.length + ' file');
+            moveButton.addEventListener('click', async function () {
+                var destination = select.value;
+                if (!destination) { message('info', 'Scegli prima la cartella in cui spostare i file.'); return; }
+                var ok = await showActionConfirm({ title: 'Conferma spostamento file', intro: files.length + ' file verranno spostati da “' + extraRelative + '” a “' + destination + '”. Un file con lo stesso nome già presente nella destinazione non verrà sovrascritto.', items: files, confirmLabel: 'Sposta', danger: false });
+                if (!ok) return;
+                var res = await runManualAction(job, 'move-files', { extraRelative: extraRelative, folderRelative: destination });
+                if (!res) return;
+                await run('analysis', null, true);
+                var moved = Number(res.movedFiles) || 0, skipped = Array.isArray(res.skippedFiles) ? res.skippedFiles : [];
+                var items = skipped.map(function (item) { return item.name + (item.reason === 'exists' ? ' — esiste già nella destinazione, non spostato' : ' — non più presente, non spostato'); });
+                await showActionConfirm({ title: 'Spostamento completato', intro: moved + ' file spostati in “' + destination + '”.' + (skipped.length ? ' ' + skipped.length + ' file non spostati:' : ''), items: items, confirmLabel: 'OK', info: true });
+            });
+            picker.appendChild(select); picker.appendChild(moveButton); cell.appendChild(picker);
         }
         // ---- Selezione multipla + "Elimina selezionati" (eliminazione definitiva) ----
         function selectedExtrasFor(job) {

@@ -6,7 +6,8 @@ function createPreloadApi(ipcRenderer,nonceFactory=()=>globalThis.crypto.randomU
  ipcRenderer.on(RESULT,(_event,message)=>settleResult(message));
  const run=async(channel,payload)=>{const nonce=nonceFactory();if(operations.has(nonce))throw Error('NONCE_REUSE');let resolve,reject;const done=new Promise((a,b)=>{resolve=a;reject=b}),op={nonce,ack:false,operationId:null,done:false,resolve,reject,pendingResult:null,pendingProgress:[]};operations.set(nonce,op);try{const ack=await ipcRenderer.invoke(channel,structuredClone({...payload,nonce}));if(!ack||ack.nonce!==nonce||typeof ack.operationId!=='string')throw Error('INVALID_OPERATION_ACK');op.operationId=ack.operationId;op.ack=true;for(const replay of op.pendingProgress.splice(0))replay();if(op.pendingResult)settleResult(op.pendingResult);return await done}catch(error){operations.delete(nonce);throw error}};
  const cancel=async()=>{const candidates=[...operations.values()].filter(candidate=>candidate.ack&&!candidate.done);if(candidates.length!==1)throw Object.assign(Error('OPERATION_OWNER_MISMATCH'),{code:'OPERATION_OWNER_MISMATCH'});const op=candidates[0],response=await ipcRenderer.invoke('folder-analyzer:cancel',{operationId:op.operationId,nonce:op.nonce});return Object.freeze({accepted:response&&response.accepted===true})};
- // 'pair'/'trash' act on an extra folder (extraRelative[/missingRelative]); the newer
+ // 'trash'/'delete'/'move-files' act on an extra folder (extraRelative; 'move-files' also takes
+ // its destination -- a conforming folder -- in folderRelative); the newer
  // 'rename-folder' (a no-hyphen machine folder -- see core.js's parseSubjobName fallback --
  // to its canonical name) and 'rename-file' (an individual PLC/Schema file that fails the
  // content rule -- see core.js's validateRequiredFiles -- to a name the user confirms, usually
@@ -19,12 +20,14 @@ function createPreloadApi(ipcRenderer,nonceFactory=()=>globalThis.crypto.randomU
   const reject=()=>Promise.reject(Object.assign(Error('INVALID_REQUEST'),{code:'INVALID_REQUEST'}));
   if(!request||typeof request!=='object'||Array.isArray(request))return reject();
   if(typeof request.jobId!=='string'||!/^j-[a-f0-9]{24}$/.test(request.jobId))return reject();
-  if(!['pair','trash','delete','rename-folder','rename-entry','rename-file'].includes(request.manualAction))return reject();
-  if(request.manualAction==='pair'||request.manualAction==='trash'||request.manualAction==='delete'){
+  if(!['move-files','trash','delete','rename-folder','rename-entry','rename-file'].includes(request.manualAction))return reject();
+  if(request.manualAction==='move-files'||request.manualAction==='trash'||request.manualAction==='delete'){
    const extraOk=typeof request.extraRelative==='string'&&request.extraRelative.length>0&&request.extraRelative.length<=2000;
-   const missingOk=request.manualAction!=='pair'?(request.missingRelative===null||request.missingRelative===undefined):typeof request.missingRelative==='string'&&request.missingRelative.length>0&&request.missingRelative.length<=2000;
-   if(!extraOk||!missingOk)return reject();
-   return run('folder-analyzer:manual-action',{jobId:request.jobId,manualAction:request.manualAction,extraRelative:request.extraRelative,missingRelative:request.manualAction==='pair'?request.missingRelative:null,folderRelative:null,oldName:null,targetName:null});
+   const missingOk=request.missingRelative===null||request.missingRelative===undefined;
+   const moveFiles=request.manualAction==='move-files';
+   const destinationOk=moveFiles?typeof request.folderRelative==='string'&&request.folderRelative.length>0&&request.folderRelative.length<=2000:(request.folderRelative===null||request.folderRelative===undefined);
+   if(!extraOk||!missingOk||!destinationOk)return reject();
+   return run('folder-analyzer:manual-action',{jobId:request.jobId,manualAction:request.manualAction,extraRelative:request.extraRelative,missingRelative:null,folderRelative:moveFiles?request.folderRelative:null,oldName:null,targetName:null});
   }
   // 'rename-entry' with folderRelative '' = rename the job root itself.
   if(request.manualAction==='rename-entry'){

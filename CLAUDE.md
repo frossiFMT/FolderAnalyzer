@@ -31,7 +31,8 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
 
 ## Modifiche di dicembre 2026 (committate e pushate su `main`)
 1. `scanner.js`: esclude il file "regole di nomenclatura" (`EXCLUDED_NAMES`, confronto senza
-   maiuscole/estensione/separatori).
+   maiuscole/estensione/separatori). Riconosce sia "Regole di Nomenclatura" sia "Regole
+   Nomenclatura" (senza "di"): è un file standard e non deve mai generare avvisi.
 2. Pulsante **Rinomina** sulle righe `rename-suggested` (azione `rename-entry`): nuovo nome
    ricavato lato server. Funziona anche sulla commessa selezionata in modalità `single`
    (rilascia la selezione con `registry.detach`, `fs.rename`, ri-registra e restituisce
@@ -67,6 +68,15 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     Escluse solo le cartelle di servizio dell'app (`isAnalyzerServiceFolder`): `_Da eliminare` e
     quelle che iniziano con `.` (es. `.folder-analyzer-recovery`). `isManagedTopLevelFolder`
     resta solo per lo scanner legacy di `app.js`.
+12. **Rimossa "Abbina"** (azione `pair`) da renderer, preload e ipc-controller.
+13. **File dentro le cartelle extra + "Sposta file"** (azione `move-files`): ogni voce `extra` ha
+    `containedFiles` = file **diretti** della cartella (`core.js` `appendExtraTree`; validato in
+    `authoritative-planner.js`, ammesso solo sugli extra). La riga mostra "contiene N file" e un
+    menu "Sposta file in…" con le cartelle `match` della stessa commessa (anche sulle righe extra
+    annidate). Lato main: elenco file ricavato dall'analisi, destinazione deve essere una `match`,
+    un file per `move-directory-no-replace` (l'helper nativo sposta anche i file, verificato);
+    nome già presente nella destinazione → saltato e riportato (`skippedFiles`), mai sovrascritto.
+    La cartella extra resta anche se vuota (si elimina con "Elimina selezionati").
 
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.
