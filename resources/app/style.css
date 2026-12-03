@@ -434,6 +434,11 @@ p { color: var(--muted); line-height: 1.58; }
 }
 .job-button:hover, .job-button.active { border-color: #e6b9ba; background: var(--brand-soft); }
 .job-button.active { box-shadow: inset 0 0 0 1px #e6b9ba; }
+/* Conformità 100%: scheda verde al posto del rosso. */
+.job-button.compliant, .job-button.compliant:hover, .job-button.compliant.active { border-color: #86d4b4; background: var(--success-soft); }
+.job-button.compliant.active { box-shadow: inset 0 0 0 1px #86d4b4; }
+.job-button.compliant .job-stat.score strong { color: var(--success); }
+:root[data-theme="dark"] .job-button.compliant { background: var(--success-soft); border-color: #2f7a5e; }
 .job-name { overflow-wrap: anywhere; font-weight: 800; }
 .job-stat { color: var(--muted); font-size: .78rem; text-align: center; }
 .job-stat strong { display: block; color: var(--ink); font-size: 1rem; }

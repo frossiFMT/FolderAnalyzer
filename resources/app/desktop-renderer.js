@@ -786,8 +786,10 @@
                 var metrics = job.metrics || {}, button = doc.createElement('button'); button.type = 'button'; button.className = 'job-button';
                 var active = index === state.activeJobIndex;
                 button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active));
+                // Fully conforming job: green card instead of the brand red.
+                button.classList.toggle('compliant', Number(jobScore(job)) === 100);
                 var name = doc.createElement('span'); name.className = 'job-name'; text(name, job.rootName); button.appendChild(name);
-                [['Conformità', jobScore(job) + '%', ''], ['Mancanti', Number(metrics.missing) || 0, ''], ['Extra', Number(metrics.extra) || 0, 'optional'], ['Rinomina', Number(metrics.renameSuggested) || 0, 'optional'], ['Avvisi file', Number(metrics.contentWarnings) || 0, 'optional']].forEach(function (value) {
+                [['Conformità', jobScore(job) + '%', 'score'], ['Mancanti', Number(metrics.missing) || 0, ''], ['Extra', Number(metrics.extra) || 0, 'optional'], ['Rinomina', Number(metrics.renameSuggested) || 0, 'optional'], ['Avvisi file', Number(metrics.contentWarnings) || 0, 'optional']].forEach(function (value) {
                     var stat = doc.createElement('span'); stat.className = 'job-stat ' + value[2]; var strong = doc.createElement('strong'); text(strong, value[1]); stat.appendChild(strong); var label = doc.createElement('span'); text(label, value[0]); stat.appendChild(label); button.appendChild(stat);
                 });
                 button.addEventListener('click', function () { state.activeJobIndex = index; renderJobs(report); renderSelectedJob(report); }); list.appendChild(button);
