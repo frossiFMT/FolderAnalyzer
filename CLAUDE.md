@@ -29,7 +29,7 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
 - Gli errori lanciati in `ipcMain.handle` arrivano al renderer senza `.code`:
   `errorMessage()` lo ricava dal messaggio.
 
-## Modifiche fatte (dicembre 2026, non ancora committate)
+## Modifiche di dicembre 2026 (committate e pushate su `main`)
 1. `scanner.js`: esclude il file "regole di nomenclatura" (`EXCLUDED_NAMES`, confronto senza
    maiuscole/estensione/separatori).
 2. Pulsante **Rinomina** sulle righe `rename-suggested` (azione `rename-entry`): nuovo nome
@@ -48,6 +48,18 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
 6. Riquadro conferma/esito generico `showActionConfirm` (`#action-confirm`).
 7. Finestra aperta massimizzata (`main.js`, `win.maximize()`).
 8. `.gitignore` riscritto e runtime Electron tolto dal tracking.
+9. **Validazione nome nella rinomina file** (`rename-file`): il nuovo nome deve rispettare la
+   regola della cartella, controllata sia nel renderer (feedback immediato) sia lato main in
+   `ipc-controller.js` (fonte di verità, codice commessa ricavato da `job.displayName`).
+   `10. Plc` → `Core.isValidPlcFilename` (inizia con il codice commessa + data `YYYY-MM-DD`),
+   errore `INVALID_PLC_FILENAME`; `50. Schema` → `Core.isValidSchemaFilename`
+   (`.pdf`/`.sch`/`.sh`), errore `INVALID_SCHEMA_FILENAME`.
+10. **Ordine del piano** (`authoritative-planner.js`): tutte le `create-directory` vengono
+    eseguite prima di rinomine/unioni (`creations.concat(moves)`). Le cartelle mancanti usano
+    `fixPathSegments`, cioè il nome *attuale* dei genitori: prima rinominando il genitore
+    (es. `C0xxx-00 Rete` → `C0187-00 Rete`) la creazione finiva sotto un nome non più esistente.
+    Nota: una `15. Safety` accanto a `10. Plc` nelle commesse vecchie non è creata dall'app
+    (l'analisi la segnala come extra già prima dell'allineamento): viene da un template vecchio.
 
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.
