@@ -173,13 +173,26 @@
     }
 
     /**
-     * This filter applies only to immediate children of a job root. Unrelated
-     * folders beside the managed branches are intentionally invisible to the
-     * analyzer; descendants remain subject to ordinary template comparison.
+     * True for the job-root children that look like managed branches (Cdddd...,
+     * _C0xxx...). No longer used by compareJob, which now reports every other
+     * top-level folder as extra (see isAnalyzerServiceFolder); kept for the
+     * legacy browser scanner in app.js.
      */
     function isManagedTopLevelFolder(name) {
         var value = String(name == null ? '' : name);
         return /^c/i.test(value) || /^_c0xxx/i.test(value);
+    }
+
+    /**
+     * Folders the app itself creates in a job root and must never report as
+     * anomalies: "_Da eliminare" (holding folder of the "trash" manual action,
+     * ipc-controller.js) and dot-folders such as ".folder-analyzer-recovery"
+     * (recovery receipts, recovery-store.js).
+     */
+    var SERVICE_FOLDER_NAMES = ['_da eliminare'];
+    function isAnalyzerServiceFolder(name) {
+        var value = String(name == null ? '' : name);
+        return value.charAt(0) === '.' || SERVICE_FOLDER_NAMES.indexOf(normalizeFolderName(value)) !== -1;
     }
 
     /**
@@ -694,9 +707,15 @@
         }
 
         var targetMap = childMap(targetTree);
-        // Keep this defensive as well as filtering in the browser scanner:
-        // callers of the pure core must receive the same safe behaviour.
-        var targetNames = childNames(targetTree).filter(isManagedTopLevelFolder);
+        // Every top-level folder takes part in the comparison: one that matches no
+        // template branch and no Cdddd-dd subjob is reported as extra (with its
+        // whole subtree) instead of being silently skipped -- e.g. a legacy
+        // "10. Plc" / "20. Display" left directly in the job root. Extras are
+        // never acted on automatically (authoritative-planner.js routes them to
+        // manual review). Only the app's own service folders are left out.
+        var targetNames = childNames(targetTree).filter(function (name) {
+            return !isAnalyzerServiceFolder(name);
+        });
         var used = Object.create(null);
         var entries = [];
 
@@ -866,6 +885,7 @@
         parseJobRootName: parseJobRootName,
         canonicalJobRootName: canonicalJobRootName,
         isManagedTopLevelFolder: isManagedTopLevelFolder,
+        isAnalyzerServiceFolder: isAnalyzerServiceFolder,
         extractJobCode: extractJobCode,
         parseSubjobName: parseSubjobName,
         normalizeFolderName: normalizeFolderName,

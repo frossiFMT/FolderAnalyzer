@@ -60,6 +60,13 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     (es. `C0xxx-00 Rete` → `C0187-00 Rete`) la creazione finiva sotto un nome non più esistente.
     Nota: una `15. Safety` accanto a `10. Plc` nelle commesse vecchie non è creata dall'app
     (l'analisi la segnala come extra già prima dell'allineamento): viene da un template vecchio.
+11. **Cartelle di primo livello non gestite ora sono extra** (`core.js`, `compareJob`): prima
+    `isManagedTopLevelFolder` scartava in silenzio tutto ciò che nella radice della commessa non
+    iniziava con `C`/`_C0xxx` (es. una vecchia struttura `10. Plc`, `20. Display`… lasciata nella
+    radice). Ora sono segnalate come extra con tutto il sottoalbero (mai toccate in automatico).
+    Escluse solo le cartelle di servizio dell'app (`isAnalyzerServiceFolder`): `_Da eliminare` e
+    quelle che iniziano con `.` (es. `.folder-analyzer-recovery`). `isManagedTopLevelFolder`
+    resta solo per lo scanner legacy di `app.js`.
 
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.
