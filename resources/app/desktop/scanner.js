@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const fsp = require('node:fs/promises');
 
 const LIMITS = Object.freeze({ maxEntries: 1000000, maxDepth: 64, maxBatch: 512 });
 
@@ -19,6 +20,22 @@ function scanError(code) {
     const error = new Error(code); error.code = code; return error;
 }
 
+// The native helper refuses to list a directory with more than 512 entries (hard limit inside
+// the binary, DIRECTORY_ENTRY_LIMIT_512). For those directories only, the listing is read here
+// with Node -- read-only, path resolved with path.win32 and kept inside the selected root, the
+// directory itself must not be a reparse point, and every symlink/junction child is reported
+// as reparse (the walk below then rejects it, exactly as with the native listing).
+async function readLargeDirectory(rootPath, relative) {
+    if (typeof rootPath !== 'string' || !rootPath) throw scanError('DIRECTORY_ENTRY_LIMIT_512');
+    const base = path.win32.resolve(rootPath).replace(/\\+$/, '');
+    const dir = relative ? path.win32.resolve(base, relative) : base;
+    const lower = value => value.toLocaleLowerCase('en-US');
+    if (dir !== base && !lower(dir).startsWith(lower(base) + '\\')) throw scanError('UNSAFE_NATIVE_DIRECTORY_ENTRY');
+    if ((await fsp.lstat(dir)).isSymbolicLink()) throw scanError('REPARSE_POINT_REJECTED');
+    const dirents = await fsp.readdir(dir, { withFileTypes: true });
+    return dirents.map(d => ({ name: d.name, type: d.isDirectory() ? 'directory' : 'file', reparse: d.isSymbolicLink(), attributes: 0 }));
+}
+
 async function* scanSelection(registry, adapter, selectionId, owner, options = {}) {
     const maxEntries = Math.min(options.maxEntries ?? LIMITS.maxEntries, LIMITS.maxEntries);
     const maxDepth = Math.min(options.maxDepth ?? LIMITS.maxDepth, LIMITS.maxDepth);
@@ -35,7 +52,14 @@ async function* scanSelection(registry, adapter, selectionId, owner, options = {
         stats.inFlight++;
         stats.maxInFlight = Math.max(stats.maxInFlight, stats.inFlight);
         try {
-            const response = await adapter.readDirectory(root.nativeToken, relative, maxBatch);
+            let response;
+            try { response = await adapter.readDirectory(root.nativeToken, relative, maxBatch); }
+            catch (error) {
+                if (!error || error.code !== 'DIRECTORY_ENTRY_LIMIT_512') throw error;
+                const entries = await readLargeDirectory(root.rootPath, relative);
+                stats.largeDirectories = (stats.largeDirectories || 0) + 1;
+                response = { entries, openHandles: 1 };
+            }
             if (!response || !Array.isArray(response.entries) || !Number.isSafeInteger(response.openHandles)) {
                 throw scanError('INVALID_NATIVE_DIRECTORY_RESPONSE');
             }

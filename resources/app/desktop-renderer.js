@@ -114,9 +114,14 @@
             var relative = Array.isArray(parts) && parts.length ? parts.join('\\') : (entry.name || entry.actualName || entry.expectedName || '—');
             return reportMode === 'container' ? job.rootName + (relative === job.rootName ? '' : '\\' + relative) : relative;
         }
+        // Leftover "_C0xxx-xx Master Directory Macchina" inside a job (core.js, role
+        // 'obsolete-master'): an extra that must be removed but does not count for conformità.
+        function isObsoleteMaster(entry) { return !!entry && entry.role === 'obsolete-master'; }
+        function statusLabel(entry) { return isObsoleteMaster(entry) ? 'da togliere' : String(entry.status || '—'); }
         function entryDetail(entry) {
             var labels = { match: 'Conforme', missing: 'Cartella mancante', extra: 'Elemento extra da verificare manualmente', 'rename-suggested': 'Rinomina proposta', 'content-warning': 'Contenuto file da verificare' };
             var detail = labels[entry.status] || entry.status || 'Esito';
+            if (isObsoleteMaster(entry)) detail = 'Presente e non necessaria – da togliere (non conta nella conformità)';
             if (entry.renameTo) detail += ': ' + entry.renameTo;
             if (entry.contentRule) detail += ' · avviso file: ' + entry.contentRule;
             // Direct files of an extra folder (core.js's appendExtraTree): flagged in the row so
@@ -448,6 +453,9 @@
                 checkbox.addEventListener('change', function () { if (checkbox.checked) selection[extraRelative] = true; else delete selection[extraRelative]; renderBulkBar(job); });
                 checkLabel.appendChild(checkbox); cell.appendChild(checkLabel);
             }
+            // A leftover Master Directory is only to be removed ("Elimina selezionati"): moving its
+            // content or ignoring it makes no sense (it does not count for conformità anyway).
+            if (isObsoleteMaster(entry)) return cell;
             appendMoveFilesControls(cell, job, entry, extraRelative);
             appendIgnoreButton(cell, job, entry);
             return cell;
@@ -761,7 +769,8 @@
                 var group = entry.status === 'extra' ? groups[extraRelativeOf(entry)] : null;
                 var rootVisible = group && group.depth > 0 && visibleEntries.indexOf(group.root) >= 0;
                 if (rootVisible && group.ancestors.some(function (rel) { return collapsed[rel]; })) return;
-                var row = doc.createElement('tr'), status = doc.createElement('span'); status.className = 'status-badge status-' + String(entry.status || 'unknown'); text(status, entry.status || '—'); var statusCell = appendCell(row, 'Stato', '', 'status-cell'); statusCell.appendChild(status);
+                var row = doc.createElement('tr'), status = doc.createElement('span'); status.className = 'status-badge status-' + String(entry.status || 'unknown'); text(status, statusLabel(entry)); var statusCell = appendCell(row, 'Stato', '', 'status-cell'); statusCell.appendChild(status);
+                if (isObsoleteMaster(entry)) { status.classList.add('status-obsolete'); row.classList.add('obsolete-master-row'); }
                 if (rootVisible) {
                     row.classList.add('extra-group-child');
                     status.classList.add('status-sub'); text(status, 'sottocartella');
@@ -847,7 +856,16 @@
         async function saveReport() {
             if (state.active || !state.analysis || state.analysis.status !== 'completed') return null;
             state.active = 'report-save'; lock(true);
-            try { var result = await api.select('schema-report'); if (!publicSafe(result)) throw Object.assign(Error('UNSAFE_RENDERER_RESULT'), { code: 'UNSAFE_RENDERER_RESULT' }); message(result.status === 'saved' ? 'success' : 'info', result.status === 'saved' ? 'Report TXT salvato.' : 'Salvataggio annullato.'); return result; }
+            try {
+                // The PDF is built by the main process from the last analysis (same data as the app,
+                // ignored corrections and accepted warnings excluded). With provisional results
+                // ("Continua le modifiche") the user is told the report reflects the last analysis.
+                if (state.stale) message('info', 'Ci sono modifiche non ancora ricalcolate: il report riporta i risultati dell’ultima analisi. Usa “Ricalcola ora” per un report aggiornato.');
+                var result = await api.select('pdf-report');
+                if (!publicSafe(result)) throw Object.assign(Error('UNSAFE_RENDERER_RESULT'), { code: 'UNSAFE_RENDERER_RESULT' });
+                message(result.status === 'saved' ? 'success' : 'info', result.status === 'saved' ? 'Report PDF salvato' + (result.fileName ? ': ' + result.fileName : '') + '.' : 'Salvataggio annullato.');
+                return result;
+            }
             catch (error) { message('error', errorMessage(error)); return null; }
             finally { state.active = null; lock(false); }
         }
@@ -967,7 +985,7 @@
             var analyze = byId('analyze-all-folders'); if (analyze) { text(analyze, 'Avvia analisi'); analyze.addEventListener('click', function () { return run('analysis'); }); }
             var align = byId('align-folders'); if (align) { text(align, 'Allinea commessa selezionata'); align.addEventListener('click', function () { return confirmAndAlign('selected'); }); }
             var alignAll = byId('align-all-folders'); if (alignAll) { text(alignAll, 'Allinea tutte le commesse'); alignAll.classList.remove('hidden'); alignAll.addEventListener('click', function () { return confirmAndAlign('all'); }); } var cancelButton = byId('cancel-operation'); if (cancelButton) cancelButton.addEventListener('click', cancel);
-            var exportButton = byId('export-report'); if (exportButton) { text(exportButton, 'Salva report TXT'); exportButton.disabled = true; exportButton.classList.add('hidden'); exportButton.setAttribute('aria-hidden', 'true'); exportButton.addEventListener('click', saveReport); }
+            var exportButton = byId('export-report'); if (exportButton) { text(exportButton, 'Salva report PDF'); exportButton.disabled = true; exportButton.classList.add('hidden'); exportButton.setAttribute('aria-hidden', 'true'); exportButton.addEventListener('click', saveReport); }
             Array.prototype.forEach.call(doc.querySelectorAll('.filter-button'), function (button) {
                 button.disabled = false;
                 button.addEventListener('click', function () {

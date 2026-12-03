@@ -3,7 +3,6 @@
 const { scanSelection } = require('./scanner');
 const { entriesToTree, publicJob } = require('./comparison-adapter');
 const crypto = require('node:crypto');
-const { createSchemaReport } = require('./schema-report');
 
 function coded(code) { const error = new Error(code); error.code = code; return error; }
 function immutable(value) {
@@ -124,8 +123,7 @@ class RealAnalysisEngine {
             return sum;
         }, { match: 0, missing: 0, extra: 0, renameSuggested: 0, contentWarnings: 0, total: 0 });
         summary.jobs = results.length; summary.compliant = results.every(job => job.metrics.compliant);
-        const completedJobs = jobs.slice(0, results.length);
-        const publicReport = { status, total: jobs.length, completed: results.length, failed: 0, remaining: jobs.length - results.length, mode, jobs: results, summary, schemaReport: createSchemaReport(completedJobs, this.Core) };
+        const publicReport = { status, total: jobs.length, completed: results.length, failed: 0, remaining: jobs.length - results.length, mode, jobs: results, summary };
         const privateArtifact = { version: 1, provenance: { analysisId: context.provenance.analysisId, ownerId: context.provenance.ownerId, templateGeneration: context.template.generation, targetGeneration: context.target.generation, mode: mode === 'single' ? 'single-job' : 'container' }, jobs: privateJobs };
         return immutable({ publicReport, privateArtifact });
     }

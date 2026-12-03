@@ -548,6 +548,9 @@ p { color: var(--muted); line-height: 1.58; }
 .extra-group-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
 .extra-group-summary { display: block; margin-top: 4px; font-family: "Segoe UI", system-ui, sans-serif; font-size: .76rem; font-weight: 700; color: var(--muted); }
 .status-badge.status-sub { background: transparent; border: 1px dashed currentColor; font-weight: 700; font-size: .72rem; }
+/* Master Directory rimasta nella commessa: da togliere, fuori dalla conformità. */
+.status-badge.status-obsolete { background: #fff1e6; color: #b45309; border: 1px solid #f5c59a; }
+:root[data-theme="dark"] .status-badge.status-obsolete { background: #3a2410; color: #fbbf24; border-color: #7c4a14; }
 
 .machine-folders-panel .panel-heading p { max-width: 62ch; }
 .machine-folders-count { flex-shrink: 0; padding: 4px 10px; border-radius: 999px; background: var(--surface-soft); border: 1px solid var(--line); color: var(--muted); font-size: .78rem; font-weight: 800; white-space: nowrap; }

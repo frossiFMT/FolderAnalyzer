@@ -113,7 +113,7 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
 18. **Master Directory solo nel template** (`core.js` `compareJob`): `_C0xxx-xx Master Directory
     Macchina` è solo il modello delle cartelle macchina `Cdddd-dd` e non deve più esistere nella
     commessa: non è mai segnalata come mancante (né il suo sottoalbero); se è rimasta nella
-    commessa è un extra.
+    commessa vedi punto 23.
 19. **Documentazione con il codice commessa**: il nome atteso è `Cdddd - Documentazione
     D'impianto` (es. `C0284 - …`), non più il letterale `C0xxx - …`. Una cartella ancora col
     nome `C0xxx - Documentazione D'impianto` è proposta come rinomina verso quello col codice.
@@ -132,9 +132,28 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
 22. **Limite elementi per analisi alzato a 1.000.000** (era 10.000, errore `SCAN_ENTRY_LIMIT`
     "supera il limite globale"): `scanner.js` `LIMITS`, `analysis-engine.js` `limits`,
     `authoritative-planner.js` `LIMITS` (anche `maxIntentions`), `ipc-controller.js` (scan),
-    `planner.js` legacy. Restano: 512 elementi per singola cartella (dentro l'helper nativo,
-    `DIRECTORY_ENTRY_LIMIT_512`, non modificabile) e `maxMergeEntries` 10.000 del compiler.
+    `planner.js` legacy. Resta `maxMergeEntries` 10.000 del compiler (unioni in "Allinea").
     Analisi grandi sul server sono lente (~4 min ogni 10.000 elementi, helper sequenziale).
+    **Cartelle con più di 512 elementi**: l'helper nativo le rifiuta sempre (limite interno al
+    binario, `maxEntries` > 512 → `directory_entry_limit_invalid`). `scanner.js`
+    `readLargeDirectory` legge solo quelle con `fs.readdir` (sola lettura, path `path.win32`
+    dentro il root, la cartella non deve essere reparse point, figli symlink/junction marcati
+    `reparse` → `REPARSE_POINT_REJECTED` come con l'helper). Il limite resta per le altre
+    chiamate `readDirectory` dell'helper (es. unioni in "Allinea").
+23. **Master Directory rimasta nella commessa = "da togliere"** (`core.js`, ruolo
+    `OBSOLETE_MASTER_ROLE = 'obsolete-master'` su tutto il sottoalbero, status `extra`):
+    `calculateMetrics` la esclude da `total`/`extra` e la conta in `metrics.obsolete` (solo la
+    radice). Nell'app badge arancione "da togliere", dettaglio "Presente e non necessaria – da
+    togliere", solo la casella per "Elimina selezionati" (niente Sposta/Ignora). Nel piano resta
+    una voce manuale `extra`.
+24. **Report PDF al posto del TXT**: rimosso `schema-report.js` (e `schemaReport` dal report
+    pubblico). `desktop/pdf-report.js` `buildReportHtml(report, meta)` crea HTML escapato senza
+    script dai dati dell'ultima analisi (già senza ignorati/accettati): riepilogo commesse
+    (verde se 100%) e per commessa le sezioni "da togliere", mancanti, extra (solo radici con
+    sottocartelle/file), rinomine, avvisi file. `main.js` `renderReportPdf`: file temporaneo in
+    `os.tmpdir()`, `BrowserWindow` nascosta (sandbox, JavaScript disattivato), `printToPDF` A4
+    con numeri di pagina. IPC: ruolo `pdf-report` di `select-root` (preload + main). Con
+    risultati provvisori ("Continua") il renderer avvisa che il PDF usa l'ultima analisi.
 
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.

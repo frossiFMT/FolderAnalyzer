@@ -17,6 +17,8 @@
     var DOCUMENTATION_DESCRIPTION = "Documentazione D'impianto";
     var NETWORK_TEMPLATE = 'C0xxx-00 Rete';
     var MACHINE_PROTOTYPE = '_C0xxx-xx Master Directory Macchina';
+    // Role of a leftover machine prototype found inside a job (and of its whole subtree).
+    var OBSOLETE_MASTER_ROLE = 'obsolete-master';
     var MACHINE_DOCUMENTATION_FOLDER = '100. Documentazione';
     var PLC_FOLDER = '10. Plc';
     var SCHEMA_FOLDER = '50. Schema';
@@ -701,12 +703,20 @@
             extra: 0,
             renameSuggested: 0,
             contentWarnings: 0,
-            total: entries.length,
+            obsolete: 0,
+            total: 0,
             score: 100,
             compliant: true
         };
 
         entries.forEach(function (entry) {
+            // A leftover "_C0xxx-xx Master Directory Macchina" (role 'obsolete-master') is shown
+            // as "presente e non necessaria - da togliere" but never counts for conformità.
+            if (entry.role === OBSOLETE_MASTER_ROLE) {
+                if (entry.status === 'extra' && Array.isArray(entry.actualPathSegments) && entry.actualPathSegments.length === 1) metrics.obsolete += 1;
+                return;
+            }
+            metrics.total += 1;
             if (entry.status === 'match') metrics.match += 1;
             else if (entry.status === 'missing') metrics.missing += 1;
             else if (entry.status === 'extra') metrics.extra += 1;
@@ -844,8 +854,15 @@
         // The machine prototype ("_C0xxx-xx Master Directory Macchina") lives
         // only in the template, as the model for the Cdddd-dd machine folders:
         // it must no longer exist inside a job. So it is never reported as
-        // missing; a leftover copy in the job is not claimed here and ends up
-        // as an extra below.
+        // missing; a leftover copy in the job is reported, with its whole
+        // subtree, as an extra with role 'obsolete-master' ("presente e non
+        // necessaria - da togliere"), which calculateMetrics leaves out of the
+        // conformità.
+        targetNames.forEach(function (actualName) {
+            if (used[actualName] || normalizeFolderName(actualName) !== normalizeFolderName(MACHINE_PROTOTYPE)) return;
+            used[actualName] = true;
+            appendExtraTree(entries, actualName, targetMap[actualName], [], OBSOLETE_MASTER_ROLE);
+        });
 
         roles.otherLiterals.forEach(function (literal) {
             compareRootBranch(
@@ -931,6 +948,7 @@
         suggestPlcFilename: suggestPlcFilename,
         isValidPlcFilename: isValidPlcFilename,
         isTemplateSampleFile: isTemplateSampleFile,
+        OBSOLETE_MASTER_ROLE: OBSOLETE_MASTER_ROLE,
         isValidSchemaFilename: isValidSchemaFilename
     };
 }));
