@@ -154,6 +154,19 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     `os.tmpdir()`, `BrowserWindow` nascosta (sandbox, JavaScript disattivato), `printToPDF` A4
     con numeri di pagina. IPC: ruolo `pdf-report` di `select-root` (preload + main). Con
     risultati provvisori ("Continua") il renderer avvisa che il PDF usa l'ultima analisi.
+25. **`publicSafe` strutturale** (renderer): prima cercava con una regex nel JSON di tutto il
+    risultato anche le parole `process`/`require`/`nonce`… → su archivi grandi un file o una
+    cartella con quel nome faceva fallire l'intera analisi (`UNSAFE_RENDERER_RESULT`). Ora visita
+    l'oggetto: rifiuta le **chiavi** `rootToken`/`nativeToken`/`operationId`/`nonce`/`selectionId`
+    e le **stringhe** con un percorso assoluto (`X:\` o `\\` UNC); i nomi non contano.
+26. **Commesse "solo numero" + archivio letto solo nelle commesse**: il codice commessa è
+    `C`+4 cifre **oppure 5 cifre** (es. `06082 Depal Vasi - Citres IT`): regex aggiornate in
+    `core.js` (`parseJobRootName`, `parseSubjobName` → `06082-01`, `validateJobCode`,
+    `extractJobCode`, documentazione `06082 - Documentazione…`, PLC `\d{7}-\d{5} PLC+HMI…`).
+    Come per le `C`, il nome viene normalizzato in `CODICE - DESCRIZIONE MAIUSCOLA` (rinomina
+    proposta). In modalità contenitore `analysis-engine.js` passa allo scanner `shouldDescend`:
+    le cartelle di primo livello che non sono commesse vengono elencate ma **non lette**
+    (`scanner.js`, opzione `shouldDescend({path, depth})`).
 
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.

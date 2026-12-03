@@ -93,7 +93,7 @@
 
     /** True only for C followed by exactly four digits (case-insensitive). */
     function validateJobCode(code) {
-        return typeof code === 'string' && /^C\d{4}$/i.test(code);
+        return typeof code === 'string' && /^(?:C\d{4}|\d{5})$/i.test(code);
     }
 
     /**
@@ -131,7 +131,7 @@
      */
     function extractJobCode(folderName) {
         if (typeof folderName !== 'string') return null;
-        var match = folderName.match(/(?:^|[^A-Za-z0-9])(C\d{4})(?![A-Za-z0-9])/i);
+        var match = folderName.match(/(?:^|[^A-Za-z0-9])(C\d{4}|\d{5})(?![A-Za-z0-9])/i);
         return match ? match[1].toUpperCase() : null;
     }
 
@@ -144,9 +144,9 @@
         var text = folderName;
         if (typeof text.normalize === 'function') text = text.normalize('NFC');
         var trimmed = text.trim();
-        if (/^C\d{4}-\d{2}/i.test(trimmed)) return null;
+        if (/^(?:C\d{4}|\d{5})-\d{2}/i.test(trimmed)) return null;
 
-        var exact = /^(C\d{4})$/i.exec(trimmed);
+        var exact = /^(C\d{4}|\d{5})$/i.exec(trimmed);
         if (exact) {
             var exactCanonical = exact[1].toUpperCase();
             return {
@@ -157,7 +157,7 @@
             };
         }
 
-        var named = /^(C\d{4})(?:\s*-\s*|\s+)(\S.*)$/i.exec(trimmed);
+        var named = /^(C\d{4}|\d{5})(?:\s*-\s*|\s+)(\S.*)$/i.exec(trimmed);
         if (!named) return null;
         var description = collapseWhitespace(named[2]);
         var legacyCanonical = named[1].toUpperCase() + ' - ' + uppercaseRootDescription(description);
@@ -206,7 +206,7 @@
         if (typeof folderName !== 'string') return null;
         var trimmed = folderName.trim();
         if (typeof trimmed.normalize === 'function') trimmed = trimmed.normalize('NFC');
-        var match = trimmed.match(/^(C\d{4})-(\d{2})(?:\s+(.*))?$/i);
+        var match = trimmed.match(/^(C\d{4}|\d{5})-(\d{2})(?:\s+(.*))?$/i);
         var fuzzy = false;
         if (!match) {
             // Fallback only: the same code+number shape but missing the separating hyphen
@@ -217,7 +217,7 @@
             // purely additive: it only catches names the strict pattern above already
             // rejected, so every previously-matching name (and its 'isCanonical'/'fuzzy'
             // absence) is completely unaffected.
-            match = trimmed.match(/^(C\d{4})(\d{2})(?:\s+(.*))?$/i);
+            match = trimmed.match(/^(C\d{4}|\d{5})(\d{2})(?:\s+(.*))?$/i);
             fuzzy = !!match;
         }
         if (!match) return null;
@@ -264,7 +264,7 @@
      *   (first letter uppercase, then lowercase letters), optional extension.
      * Everything else must be identical to the sample (spaces, "PLC+HMI" case).
      */
-    var PLC_FILENAME_PATTERN = /^(C0\d{5})-\d{5} PLC\+HMI (\d{4})-(\d{2})-(\d{2}) \p{Lu}\p{Ll}+(?:\.[^.\s]+)?$/u;
+    var PLC_FILENAME_PATTERN = /^(C0\d{5}|\d{7})-\d{5} PLC\+HMI (\d{4})-(\d{2})-(\d{2}) \p{Lu}\p{Ll}+(?:\.[^.\s]+)?$/u;
 
     function isValidPlcFilename(filename, code) {
         var match = PLC_FILENAME_PATTERN.exec(String(filename == null ? '' : filename));
@@ -439,7 +439,7 @@
         if (typeof folderName !== 'string') return null;
         var value = folderName;
         if (typeof value.normalize === 'function') value = value.normalize('NFC');
-        var match = value.trim().match(/^(C\d{4})\s*-\s*(.+)$/i);
+        var match = value.trim().match(/^(C\d{4}|\d{5})\s*-\s*(.+)$/i);
         if (!match || normalizeFolderName(match[2]) !== normalizeFolderName(DOCUMENTATION_DESCRIPTION)) {
             return null;
         }

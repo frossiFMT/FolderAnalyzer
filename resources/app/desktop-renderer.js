@@ -19,7 +19,27 @@
     // including live scan progress paths) becomes only 2. Matching on 2 (as an earlier version
     // of this pattern did) flagged every such ordinary relative path as unsafe and silently
     // dropped it -- requiring 4 catches real UNC paths without that false positive.
-    function publicSafe(value) { var json = JSON.stringify(value == null ? null : value); return !/(?:[A-Za-z]:\\|\\\\\\\\|rootToken|nativeToken|operationId|nonce|selectionId|\bprocess\b|\brequire\b)/i.test(json); }
+    // Guard on everything the main process sends back: no internal token/id FIELDS and no
+    // absolute path in any string (drive "X:\" anywhere -- ':' can't appear in a Windows name --
+    // or a UNC "\\" double backslash). Walks the value instead of regex-matching its JSON, so a
+    // real folder or file name containing words like "process"/"require"/"nonce" (common in a
+    // large archive) no longer makes a whole analysis fail with UNSAFE_RENDERER_RESULT.
+    var UNSAFE_KEYS = { roottoken: 1, nativetoken: 1, operationid: 1, nonce: 1, selectionid: 1 };
+    function publicSafe(value) {
+        var stack = [value];
+        while (stack.length) {
+            var current = stack.pop();
+            if (typeof current === 'string') { if (/[A-Za-z]:\\|\\\\/.test(current)) return false; continue; }
+            if (!current || typeof current !== 'object') continue;
+            if (Array.isArray(current)) { for (var i = 0; i < current.length; i++) stack.push(current[i]); continue; }
+            var keys = Object.keys(current);
+            for (var k = 0; k < keys.length; k++) {
+                if (UNSAFE_KEYS[keys[k].toLowerCase()]) return false;
+                stack.push(current[keys[k]]);
+            }
+        }
+        return true;
+    }
     function errorMessage(error) {
         // Errors thrown synchronously by an ipcMain.handle() reach the renderer without .code,
         // only as "Error invoking remote method '...': Error: CODE" -- recover the code from there.

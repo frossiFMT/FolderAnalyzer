@@ -74,15 +74,21 @@ class RealAnalysisEngine {
             scanCounts[label]++;
             progress({ phase: 'discover', total: null, active: entryPath, completed: scanCounts.template + scanCounts.target, failed: 0, remaining: null, activity: (label === 'template' ? 'Lettura del template: ' : 'Lettura della cartella commesse: ') + entryPath });
         };
+        const mode = this.#mode(context.mode, context.target.displayName);
+        // In a container (e.g. a whole archive) only the job folders are read: top-level folders
+        // whose name is not "Cdddd ..." or "ddddd ..." (core.js parseJobRootName) are listed
+        // but never entered, so they cost one directory read instead of their whole subtree.
+        const onlyJobFolders = mode === 'container'
+            ? ({ path: entryPath, depth }) => depth > 0 || !!this.Core.parseJobRootName(entryPath)
+            : null;
         const [templateEntries, targetEntries] = await Promise.all([
             this.#scan(context.template, context.owner, (entryPath) => reportScan('template', entryPath)),
-            this.#scan(context.target, context.owner, (entryPath) => reportScan('target', entryPath))
+            this.#scan(context.target, context.owner, (entryPath) => reportScan('target', entryPath), onlyJobFolders)
         ]);
         const templateTree = entriesToTree(templateEntries);
         const targetTree = entriesToTree(targetEntries);
         const roles = this.Core.resolveTemplateRoles(templateTree);
         if (!roles.valid) throw Object.assign(new Error(roles.errors.join(' ')), { code: 'INVALID_TEMPLATE' });
-        const mode = this.#mode(context.mode, context.target.displayName);
         const jobs = this.#jobs(mode, context.target.displayName, targetTree);
         progress({ phase: 'analyze', total: jobs.length, active: null, completed: 0, failed: 0, remaining: jobs.length, activity: 'Confronto delle commesse' });
         const results = [], privateJobs = [];
@@ -128,10 +134,11 @@ class RealAnalysisEngine {
         return immutable({ publicReport, privateArtifact });
     }
 
-    async #scan(root, owner, onEntry) {
+    async #scan(root, owner, onEntry, shouldDescend) {
         const entries = [];
         const privateRegistry = { resolveInternal: () => root };
-        for await (const entry of this.scanner(privateRegistry, this.adapter, root.selectionId, owner, this.limits)) { entries.push(entry); if (onEntry) onEntry(entry.path); }
+        const options = shouldDescend ? { ...this.limits, shouldDescend } : this.limits;
+        for await (const entry of this.scanner(privateRegistry, this.adapter, root.selectionId, owner, options)) { entries.push(entry); if (onEntry) onEntry(entry.path); }
         return entries;
     }
     #mode(requested, rootName) {

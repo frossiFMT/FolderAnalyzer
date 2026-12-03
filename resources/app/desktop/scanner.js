@@ -81,6 +81,9 @@ async function* scanSelection(registry, adapter, selectionId, owner, options = {
             const item = Object.freeze({ path: childRelative, kind });
             yield item;
             if (kind === 'directory') {
+                // Optional filter (analysis-engine.js, container mode): the directory is still
+                // reported, but its content is not read.
+                if (typeof options.shouldDescend === 'function' && !options.shouldDescend(Object.freeze({ path: childRelative, depth }))) continue;
                 if (depth >= maxDepth) throw scanError('SCAN_DEPTH_LIMIT');
                 if (typeof options.beforeDescend === 'function') await options.beforeDescend(Object.freeze({ path: childRelative }));
                 yield* walk(childRelative, depth + 1);
