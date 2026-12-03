@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 
-const LIMITS = Object.freeze({ maxEntries: 10000, maxDepth: 64, maxBatch: 512 });
+const LIMITS = Object.freeze({ maxEntries: 1000000, maxDepth: 64, maxBatch: 512 });
 
 // File di servizio che non fanno parte della struttura da analizzare (es. il documento
 // "Regole di nomenclatura", anche nella forma senza "di": "Regole Nomenclatura.txt").

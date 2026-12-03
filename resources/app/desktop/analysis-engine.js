@@ -17,7 +17,7 @@ class RealAnalysisEngine {
         if (!registry || !adapter || !Core || typeof Core.compareJob !== 'function') throw coded('INVALID_ANALYSIS_ENGINE');
         this.registry = registry; this.adapter = adapter; this.Core = Core; this.scanner = scanner;
         this.ignoreStore = ignoreStore;
-        this.limits = Object.freeze({ maxEntries: 10000, maxDepth: 64, maxBatch: 512, ...limits });
+        this.limits = Object.freeze({ maxEntries: 1000000, maxDepth: 64, maxBatch: 512, ...limits });
     }
 
     /**

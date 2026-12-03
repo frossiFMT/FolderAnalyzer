@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 
-const LIMITS = Object.freeze({ maxJobs: 1000, maxEntries: 10000, maxIntentions: 10000 });
+const LIMITS = Object.freeze({ maxJobs: 1000, maxEntries: 1000000, maxIntentions: 1000000 });
 const ACTIONS = new Set(['create-directory', 'move-directory-no-replace', 'move-job-root-no-replace', 'merge-directory-conditional', 'remove-empty-source-conditional']);
 const DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 

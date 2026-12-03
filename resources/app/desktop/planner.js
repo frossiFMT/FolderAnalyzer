@@ -1,6 +1,6 @@
 'use strict';
 const path=require('node:path');
-const LIMITS=Object.freeze({maxJobs:1000,maxEntries:10000,maxSteps:10000,maxStepsPerJob:512});
+const LIMITS=Object.freeze({maxJobs:1000,maxEntries:1000000,maxSteps:1000000,maxStepsPerJob:512});
 const DEVICE=/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 function fail(code){const error=new Error(code);error.code=code;throw error}
 function exact(value,keys,code){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k)))fail(code)}

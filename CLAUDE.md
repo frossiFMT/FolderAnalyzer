@@ -129,6 +129,13 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     (`INVALID_PLC_FILENAME` non è più lanciato); il renderer avvisa con "Rinomina comunque" /
     "Correggi il nome" se il nome non rispetta la regola (il file resta segnalato).
 
+22. **Limite elementi per analisi alzato a 1.000.000** (era 10.000, errore `SCAN_ENTRY_LIMIT`
+    "supera il limite globale"): `scanner.js` `LIMITS`, `analysis-engine.js` `limits`,
+    `authoritative-planner.js` `LIMITS` (anche `maxIntentions`), `ipc-controller.js` (scan),
+    `planner.js` legacy. Restano: 512 elementi per singola cartella (dentro l'helper nativo,
+    `DIRECTORY_ENTRY_LIMIT_512`, non modificabile) e `maxMergeEntries` 10.000 del compiler.
+    Analisi grandi sul server sono lente (~4 min ogni 10.000 elementi, helper sequenziale).
+
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.
 - Cartella `tests/` citata in `package.json` ma assente dal repository.
