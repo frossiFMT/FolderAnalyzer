@@ -1,0 +1,55 @@
+# FolderAnalyzer — contesto per Claude Code
+
+App desktop Electron (Windows) di FMT S.r.l. che confronta la struttura delle cartelle di una
+commessa con un template e propone/applica correzioni. Interfaccia e messaggi in italiano.
+
+## Struttura
+- `resources/app/` = **codice sorgente** (l'exe lo carica a ogni avvio: niente build, basta
+  chiudere e riaprire l'app per vedere le modifiche).
+  - `desktop/main.js` processo principale; `desktop/preload.js` ponte IPC validato;
+    `desktop/ipc-controller.js` handler IPC (manualAction, ignoreExtra, openFolder, align…);
+    `desktop/scanner.js` scansione; `desktop/analysis-engine.js` analisi + filtro ignorati;
+    `desktop/ignore-store.js` extra ignorati / avvisi accettati (JSON in userData);
+    `desktop/authoritative-*.js` + `recovery-store.js` piano e esecuzione delle modifiche;
+    `desktop-renderer.js` + `index.html` + `style.css` interfaccia; `core.js` logica di confronto.
+  - `native/FolderAnalyzer.NativeHelper.exe` helper .NET (solo binario, sorgente non presente):
+    esegue le richieste **in sequenza**, timeout 10 s, nessuna eliminazione ricorsiva.
+- Runtime Electron (exe, dll, pak, locales) **non** versionato: vedi `.gitignore`.
+  La distribuzione va fatta come zip su GitHub Releases.
+- `_backup_modifiche/` copie dei file prima delle modifiche (ignorata da git).
+
+## Regole di sicurezza da mantenere
+- Path sempre relativi al root selezionato, risolti lato main con `path.win32`; mai path
+  assoluti verso il renderer (`publicSafe`).
+- Prima di modificare/eliminare: verifica identità NTFS (`queryIdentity`) uguale a quella
+  dell'analisi, path dentro il root, niente symlink/junction.
+- **Mai nomi temporanei** con estensioni strane (es. `.~rinomina`): sul server aziendale un
+  filtro anti-ransomware ha bloccato l'accesso dell'utente. Le rinomine solo-maiuscole si fanno
+  con un unico `fs.rename`.
+- Gli errori lanciati in `ipcMain.handle` arrivano al renderer senza `.code`:
+  `errorMessage()` lo ricava dal messaggio.
+
+## Modifiche fatte (dicembre 2026, non ancora committate)
+1. `scanner.js`: esclude il file "regole di nomenclatura" (`EXCLUDED_NAMES`, confronto senza
+   maiuscole/estensione/separatori).
+2. Pulsante **Rinomina** sulle righe `rename-suggested` (azione `rename-entry`): nuovo nome
+   ricavato lato server. Funziona anche sulla commessa selezionata in modalità `single`
+   (rilascia la selezione con `registry.detach`, `fs.rename`, ri-registra e restituisce
+   `newSelection`).
+3. **Selezione multipla + "Elimina selezionati"** sugli extra (azione `delete`): eliminazione
+   definitiva via `fs.rm` dopo i controlli. Rimosso il pulsante "Sposta in _Da eliminare"
+   (l'azione `trash` lato server esiste ancora).
+4. **Accetta avvisi**: casella sui `content-warning` + "Accetta selezionati"; salvati in
+   ignore-store con `kind: 'content-warning'` (match esatto, non discendenti) e tolti dal
+   calcolo della conformità. Ripristinabili dal pannello "Extra ignorati e avvisi accettati".
+5. Riquadro di attesa modale (`#busy-overlay`, legato a `lock()`): "Operazione in corso…",
+   "Calcolo della conformità…" (Avvia analisi) o "Ricalcolo…" (`run('analysis', null, true)`
+   dopo un'operazione).
+6. Riquadro conferma/esito generico `showActionConfirm` (`#action-confirm`).
+7. Finestra aperta massimizzata (`main.js`, `win.maximize()`).
+8. `.gitignore` riscritto e runtime Electron tolto dal tracking.
+
+## Da fare / idee
+- Scansione parallela: inutile finché l'helper nativo è sequenziale.
+- Cartella `tests/` citata in `package.json` ma assente dal repository.
+- Lista di esclusione file configurabile dall'interfaccia invece che nel codice.
