@@ -296,6 +296,25 @@
         // of it (core.js's appendExtraTree emits one entry per descendant of an unexpected
         // folder). Acting on the top-level entry already moves/ignores the whole subtree, so
         // only top-level extra rows get action controls -- nested ones just note that.
+        // Grouping of extra folders for the main table: for every extra entry (keyed by its
+        // relative path) its extra ancestors (outermost first), its top-level extra folder
+        // (`root`), its depth below that root and -- for a root -- all its extra descendants.
+        function extraGroups(entries) {
+            var byRelative = {}, groups = {};
+            (entries || []).forEach(function (e) { if (e.status === 'extra') { var rel = extraRelativeOf(e); if (rel) byRelative[rel] = e; } });
+            Object.keys(byRelative).forEach(function (rel) {
+                var parts = rel.split('\\'), ancestors = [];
+                for (var i = 1; i < parts.length; i++) { var prefix = parts.slice(0, i).join('\\'); if (byRelative[prefix]) ancestors.push(prefix); }
+                groups[rel] = { entry: byRelative[rel], ancestors: ancestors, depth: ancestors.length, root: ancestors.length ? byRelative[ancestors[0]] : byRelative[rel], descendants: [] };
+            });
+            Object.keys(groups).forEach(function (rel) { var g = groups[rel]; if (g.depth) groups[extraRelativeOf(g.root)].descendants.push(g.entry); });
+            return groups;
+        }
+        function collapsedExtrasFor(job) {
+            if (!state.collapsedExtras) state.collapsedExtras = {};
+            if (!state.collapsedExtras[job.jobId]) state.collapsedExtras[job.jobId] = {};
+            return state.collapsedExtras[job.jobId];
+        }
         function isNestedExtra(entry, allEntries) {
             var mine = extraRelativeOf(entry);
             return (allEntries || []).some(function (other) {
@@ -409,8 +428,8 @@
             // Nested extra rows (inside another extra folder) get no delete/ignore controls --
             // those act on the whole top-level subtree -- but they DO get "Sposta file": each
             // folder's direct files are listed and moved from its own row.
+            // (The grouping in the table already shows which folder it belongs to.)
             if (isNestedExtra(entry, job.entries)) {
-                var note = doc.createElement('span'); note.className = 'actions-note'; text(note, 'Incluso nella cartella superiore'); cell.appendChild(note);
                 appendMoveFilesControls(cell, job, entry, extraRelative);
                 return cell;
             }
@@ -698,7 +717,41 @@
             var allEntries = ((job && job.entries) || []).filter(function (entry) { return !isMachineFolderEntry(entry); });
             var searchQuery = (state.search || '').trim().toLowerCase();
             var visibleEntries = allEntries.filter(function (entry) { return matchesFilter(entry, state.filter) && matchesSearch(job, entry, searchQuery); });
-            var body = byId('analysis-rows'); if (body) { while (body.firstChild) body.removeChild(body.firstChild); visibleEntries.forEach(function (entry) { var row = doc.createElement('tr'), status = doc.createElement('span'); status.className = 'status-badge status-' + String(entry.status || 'unknown'); text(status, entry.status || '—'); var statusCell = appendCell(row, 'Stato', '', 'status-cell'); statusCell.appendChild(status); appendCell(row, 'Percorso rilevato', entryPath(job, entry, 'single'), 'path-cell'); appendCell(row, 'Dettaglio', entryDetail(entry), 'detail-cell'); appendActionsCell(row, job, entry); if (isOpenableEntry(entry) && typeof api.openFolder === 'function') { row.classList.add('row-openable'); row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('title', 'Apri questa cartella in Esplora risorse'); var openRow = function (event) { if (event.target && event.target.closest && event.target.closest('.actions-cell')) return; runOpenFolder(job, entry); }; row.addEventListener('click', openRow); row.addEventListener('keydown', function (event) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openRow(event); } }); } body.appendChild(row); }); if (!body.firstChild) { var empty = doc.createElement('tr'); appendCell(empty, '', allEntries.length ? 'Nessun elemento corrisponde al filtro o alla ricerca correnti.' : 'Nessuna anomalia rilevata.', 'empty-state').setAttribute('colspan', '4'); body.appendChild(empty); } }
+            var groups = extraGroups(allEntries), collapsed = collapsedExtrasFor(job);
+            var body = byId('analysis-rows'); if (body) { while (body.firstChild) body.removeChild(body.firstChild); visibleEntries.forEach(function (entry) {
+                // Extra folders are shown as a group: the top-level extra folder first (with a
+                // ▾/▸ toggle and a summary of what's inside), its subfolders right below it,
+                // indented and showing only their own name. A subfolder whose top-level folder is
+                // filtered out by the search is shown on its own, with its full path.
+                var group = entry.status === 'extra' ? groups[extraRelativeOf(entry)] : null;
+                var rootVisible = group && group.depth > 0 && visibleEntries.indexOf(group.root) >= 0;
+                if (rootVisible && group.ancestors.some(function (rel) { return collapsed[rel]; })) return;
+                var row = doc.createElement('tr'), status = doc.createElement('span'); status.className = 'status-badge status-' + String(entry.status || 'unknown'); text(status, entry.status || '—'); var statusCell = appendCell(row, 'Stato', '', 'status-cell'); statusCell.appendChild(status);
+                if (rootVisible) {
+                    row.classList.add('extra-group-child');
+                    status.classList.add('status-sub'); text(status, 'sottocartella');
+                    var childCell = appendCell(row, 'Percorso rilevato', '', 'path-cell');
+                    var branch = doc.createElement('span'); branch.className = 'extra-branch'; branch.style.paddingLeft = ((group.depth - 1) * 18) + 'px'; text(branch, '└─ ');
+                    var leaf = doc.createElement('span'); leaf.className = 'extra-leaf'; text(leaf, entry.actualName || (entry.actualPathSegments || []).slice(-1)[0] || entry.name);
+                    childCell.title = entryPath(job, entry, 'single');
+                    childCell.appendChild(branch); childCell.appendChild(leaf);
+                } else if (group && group.descendants.length) {
+                    row.classList.add('extra-group-root');
+                    var rootCell = appendCell(row, 'Percorso rilevato', '', 'path-cell'), relative = extraRelativeOf(entry), isCollapsed = !!collapsed[relative];
+                    var toggle = doc.createElement('button'); toggle.type = 'button'; toggle.className = 'extra-group-toggle'; text(toggle, isCollapsed ? '▸' : '▾');
+                    toggle.setAttribute('aria-expanded', String(!isCollapsed)); toggle.title = isCollapsed ? 'Mostra le sottocartelle' : 'Nascondi le sottocartelle';
+                    toggle.addEventListener('click', function (event) { event.stopPropagation(); if (collapsed[relative]) delete collapsed[relative]; else collapsed[relative] = true; renderSelectedJob(report); });
+                    toggle.addEventListener('keydown', function (event) { event.stopPropagation(); });
+                    var rootName = doc.createElement('span'); text(rootName, entryPath(job, entry, 'single'));
+                    var totalFiles = group.descendants.concat([entry]).reduce(function (sum, e) { return sum + (Array.isArray(e.containedFiles) ? e.containedFiles.length : 0); }, 0);
+                    var summary = doc.createElement('span'); summary.className = 'extra-group-summary';
+                    text(summary, group.descendants.length + (group.descendants.length === 1 ? ' sottocartella' : ' sottocartelle') + ' · ' + totalFiles + ' file in totale' + (isCollapsed ? ' (nascoste)' : ''));
+                    rootCell.appendChild(toggle); rootCell.appendChild(rootName); rootCell.appendChild(summary);
+                } else {
+                    if (group) row.classList.add('extra-group-root', 'extra-group-single');
+                    appendCell(row, 'Percorso rilevato', entryPath(job, entry, 'single'), 'path-cell');
+                }
+                appendCell(row, 'Dettaglio', entryDetail(entry), 'detail-cell'); appendActionsCell(row, job, entry); if (isOpenableEntry(entry) && typeof api.openFolder === 'function') { row.classList.add('row-openable'); row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('title', 'Apri questa cartella in Esplora risorse'); var openRow = function (event) { if (event.target && event.target.closest && event.target.closest('.actions-cell')) return; runOpenFolder(job, entry); }; row.addEventListener('click', openRow); row.addEventListener('keydown', function (event) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openRow(event); } }); } body.appendChild(row); }); if (!body.firstChild) { var empty = doc.createElement('tr'); appendCell(empty, '', allEntries.length ? 'Nessun elemento corrisponde al filtro o alla ricerca correnti.' : 'Nessuna anomalia rilevata.', 'empty-state').setAttribute('colspan', '4'); body.appendChild(empty); } }
             renderMachineFolders(job);
             refreshIgnoredList(job);
             renderBulkBar(job);

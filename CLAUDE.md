@@ -90,6 +90,11 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     la conformità ricalcolata con `Core.calculateMetrics` e `state.stale = true` (messaggio
     "Risultati provvisori"). Con risultati provvisori "Allinea" rifà prima l'analisi, perché il
     piano è quello calcolato all'ultima analisi. `showActionConfirm` accetta `cancelLabel`.
+16. **Extra raggruppati nella tabella** (`extraGroups()` in `renderSelectedJob`): la cartella extra
+    principale ha sfondo rosato, barra rossa a sinistra, pulsante ▾/▸ per chiudere il gruppo e il
+    riepilogo "N sottocartelle · M file in totale"; le sottocartelle seguono rientrate con `└─`,
+    solo il loro nome (percorso completo nel tooltip) e il badge tratteggiato "sottocartella".
+    Stili `.extra-group-*` in `style.css`.
 
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.

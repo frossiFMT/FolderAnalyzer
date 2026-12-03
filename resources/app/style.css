@@ -526,6 +526,24 @@ p { color: var(--muted); line-height: 1.58; }
 .status-rename-suggested { background: var(--rename-soft); color: var(--rename); }
 .status-content-warning { background: var(--warning-soft); color: var(--warning); }
 
+/* Extra folders grouped in the main table: the top-level extra folder (tinted, with a red bar
+   on the left and a ▾/▸ toggle) and its subfolders right below it (same bar, indented, lighter). */
+.data-table tbody tr.extra-group-root td { background: var(--danger-soft); border-top: 2px solid var(--line); }
+.data-table tbody tr.extra-group-root.extra-group-single td { background: transparent; }
+.data-table tbody tr.extra-group-root td:first-child,
+.data-table tbody tr.extra-group-child td:first-child { box-shadow: inset 4px 0 0 var(--danger); }
+.data-table tbody tr.extra-group-child td { background: var(--surface-soft); padding-top: 7px; padding-bottom: 7px; }
+.data-table tbody tr.extra-group-root:hover td,
+.data-table tbody tr.extra-group-child:hover td { filter: brightness(.98); }
+.data-table tbody tr.extra-group-child .path-cell { padding-left: 26px; }
+.data-table tbody tr.extra-group-root .path-cell { font-weight: 700; }
+.extra-branch { color: var(--muted); white-space: pre; }
+.extra-leaf { color: var(--ink, inherit); }
+.extra-group-toggle { border: 0; background: transparent; color: var(--danger); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 6px 0 0; }
+.extra-group-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+.extra-group-summary { display: block; margin-top: 4px; font-family: "Segoe UI", system-ui, sans-serif; font-size: .76rem; font-weight: 700; color: var(--muted); }
+.status-badge.status-sub { background: transparent; border: 1px dashed currentColor; font-weight: 700; font-size: .72rem; }
+
 .machine-folders-panel .panel-heading p { max-width: 62ch; }
 .machine-folders-count { flex-shrink: 0; padding: 4px 10px; border-radius: 999px; background: var(--surface-soft); border: 1px solid var(--line); color: var(--muted); font-size: .78rem; font-weight: 800; white-space: nowrap; }
 .machine-folders-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
