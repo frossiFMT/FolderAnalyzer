@@ -186,15 +186,11 @@ function createIpcController({ipcMain,BrowserWindow,adapter,registry,scan=scanSe
   }else{
    const folderEntry=job.comparison.entries.find(en=>en.status==='content-warning'&&Array.isArray(en.files)&&(en.actualPathSegments||[]).join('\\')===q.folderRelative&&en.files.some(f=>f&&f.name===q.oldName));
    if(!folderEntry)throw coded('STALE_ANALYSIS_SESSION');
-   // A file in "10. Plc" may only be renamed to a name that satisfies the PLC rule itself
-   // (core.js's isValidPlcFilename: starts with the job code and contains a YYYY-MM-DD date),
-   // otherwise the rename would leave the folder exactly as non-conforming as before. The job
-   // code is re-derived here from the analysis-time job name, never taken from the client.
-   if(folderEntry.contentRule==='plc-file'){
-    const parsedRoot=Core.parseJobRootName(job.displayName);
-    if(!parsedRoot||!Core.isValidPlcFilename(q.targetName,parsedRoot.code))throw coded('INVALID_PLC_FILENAME');
-   }
-   // Same reasoning for "50. Schema": the new name must carry one of the accepted extensions
+   // A file in "10. Plc" is renamed freely, by the user's choice: the PLC naming rule
+   // (core.js's isValidPlcFilename) is only a warning in the renderer, which asks for
+   // confirmation when the new name does not follow it. The name itself is still validated
+   // as a single safe path segment (SEGMENT, above).
+   // "50. Schema" instead: the new name must carry one of the accepted extensions
    // (core.js's isValidSchemaFilename: .pdf, .sch, .sh).
    if(folderEntry.contentRule==='schema-file'&&!Core.isValidSchemaFilename(q.targetName))throw coded('INVALID_SCHEMA_FILENAME');
    renameSource=`${q.folderRelative}\\${q.oldName}`;

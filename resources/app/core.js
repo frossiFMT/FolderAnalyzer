@@ -254,9 +254,23 @@
         return /(?:^|[^0-9])\d{4}-\d{2}-\d{2}(?!\d)/.test(String(filename == null ? '' : filename));
     }
 
+    /**
+     * PLC (TIA Portal) project file naming, modelled on the template sample
+     * "C0xxxxx-xxxxx PLC+HMI 2023-02-10 Cognome.zap16":
+     *   C0 + 5 digits (starting with this job's code, e.g. C0284 -> C028401),
+     *   "-" + 5 digits, " PLC+HMI ", a real date YYYY-MM-DD, " " + surname
+     *   (first letter uppercase, then lowercase letters), optional extension.
+     * Everything else must be identical to the sample (spaces, "PLC+HMI" case).
+     */
+    var PLC_FILENAME_PATTERN = /^(C0\d{5})-\d{5} PLC\+HMI (\d{4})-(\d{2})-(\d{2}) \p{Lu}\p{Ll}+(?:\.[^.\s]+)?$/u;
+
     function isValidPlcFilename(filename, code) {
-        var value = String(filename == null ? '' : filename);
-        return value.toUpperCase().indexOf(String(code || '').toUpperCase()) === 0 && hasIsoDateToken(value);
+        var match = PLC_FILENAME_PATTERN.exec(String(filename == null ? '' : filename));
+        if (!match) return false;
+        if (code && match[1].indexOf(String(code).toUpperCase()) !== 0) return false;
+        var year = Number(match[2]), month = Number(match[3]), day = Number(match[4]);
+        var date = new Date(Date.UTC(year, month - 1, day));
+        return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
     }
 
     /**
@@ -356,17 +370,21 @@
                 var plcFiles = allPlcFiles.filter(function (filename) { return !isTemplateSampleFile(filename); });
                 // Only the template sample file(s) in the folder: nothing to flag or rename.
                 var onlySample = allPlcFiles.length > 0 && plcFiles.length === 0;
-                if (!onlySample && !plcFiles.some(function (filename) { return isValidPlcFilename(filename, code); })) {
+                // Every real file must follow the naming rule: the warning lists each one
+                // that does not (valid files next to it do not hide it).
+                var badPlcFiles = plcFiles.filter(function (filename) { return !isValidPlcFilename(filename, code); });
+                var plcRule = code + 'xx-xxxxx PLC+HMI AAAA-MM-GG Cognome (x = cifre, Cognome con l’iniziale maiuscola)';
+                if (!onlySample && (plcFiles.length === 0 || badPlcFiles.length > 0)) {
                     warnings.push(makeContentWarning(
                         branchName,
                         PLC_FOLDER,
                         plc.name,
                         'plc-file',
                         plcFiles.length
-                            ? 'Nessun file diretto rispetta la regola PLC: deve iniziare con ' + code + ' e contenere una data YYYY-MM-DD.'
-                            : 'La cartella 10. Plc non contiene file diretti. Serve almeno un file che inizi con ' + code + ' e contenga una data YYYY-MM-DD.',
-                        plcFiles.map(function (filename) {
-                            return { name: filename, suggested: suggestPlcFilename(filename, code) };
+                            ? badPlcFiles.length + (badPlcFiles.length === 1 ? ' file non rispetta' : ' file non rispettano') + ' la nomenclatura PLC: ' + plcRule + '.'
+                            : 'La cartella 10. Plc non contiene file diretti. Serve almeno un file nominato ' + plcRule + '.',
+                        badPlcFiles.map(function (filename) {
+                            return { name: filename, suggested: null };
                         })
                     ));
                 }
@@ -750,11 +768,13 @@
             entries[entries.length - 1].renameTo = canonicalRootName;
         }
 
-        // Documentation is canonical with the literal C0xxx name. A single
-        // legacy variant carrying this job's concrete code is paired with it
-        // as a safe rename, so its correct descendants are not duplicated as
-        // missing and extra entries.
-        var documentationCandidate = findNameCandidate(roles.documentation.name, targetNames, used);
+        // Documentation carries this job's real code ("C0284 - Documentazione
+        // D'impianto"). The template keeps the literal C0xxx name; a job folder
+        // still named with the literal C0xxx placeholder is paired with it as a
+        // rename (to the concrete name), so its correct descendants are not
+        // duplicated as missing and extra entries.
+        var expectedDocumentationName = code + ' - ' + DOCUMENTATION_DESCRIPTION;
+        var documentationCandidate = findNameCandidate(expectedDocumentationName, targetNames, used);
         if (documentationCandidate === null) {
             var concreteDocumentationCandidates = targetNames.filter(function (name) {
                 var parsedDocumentation = parseConcreteDocumentationName(name);
@@ -764,10 +784,13 @@
                 documentationCandidate = concreteDocumentationCandidates[0];
             }
         }
+        if (documentationCandidate === null) {
+            documentationCandidate = findNameCandidate(roles.documentation.name, targetNames, used);
+        }
         compareRootBranch(
             entries,
             roles.documentation,
-            roles.documentation.name,
+            expectedDocumentationName,
             targetMap,
             targetNames,
             used,
@@ -807,7 +830,6 @@
             : (placeholderNetwork
                 ? code + '-00' + (placeholderNetwork.description ? ' ' + placeholderNetwork.description : '')
                 : code + '-00 Rete');
-        // The machine prototype remains deliberately literal.
         compareRootBranch(
             entries,
             roles.network,
@@ -819,16 +841,11 @@
             networkCandidate
         );
 
-        compareRootBranch(
-            entries,
-            roles.prototype,
-            roles.prototype.name,
-            targetMap,
-            targetNames,
-            used,
-            'prototype',
-            null
-        );
+        // The machine prototype ("_C0xxx-xx Master Directory Macchina") lives
+        // only in the template, as the model for the Cdddd-dd machine folders:
+        // it must no longer exist inside a job. So it is never reported as
+        // missing; a leftover copy in the job is not claimed here and ends up
+        // as an extra below.
 
         roles.otherLiterals.forEach(function (literal) {
             compareRootBranch(

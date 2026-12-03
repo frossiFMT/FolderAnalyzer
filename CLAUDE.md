@@ -110,6 +110,25 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     la rinomina. Se nella cartella c'è solo il file di esempio, nessun avviso; se ci sono altri
     file non validi, l'avviso elenca solo quelli; cartella vuota → avviso come prima.
 
+18. **Master Directory solo nel template** (`core.js` `compareJob`): `_C0xxx-xx Master Directory
+    Macchina` è solo il modello delle cartelle macchina `Cdddd-dd` e non deve più esistere nella
+    commessa: non è mai segnalata come mancante (né il suo sottoalbero); se è rimasta nella
+    commessa è un extra.
+19. **Documentazione con il codice commessa**: il nome atteso è `Cdddd - Documentazione
+    D'impianto` (es. `C0284 - …`), non più il letterale `C0xxx - …`. Una cartella ancora col
+    nome `C0xxx - Documentazione D'impianto` è proposta come rinomina verso quello col codice.
+20. **Campo rinomina file vuoto** (`appendFileRenameControls`): niente proposta automatica
+    (`files[].suggested` non è più usato nell'interfaccia), l'utente scrive il nome; il
+    placeholder ricorda la regola. Schema: validazione invariata (renderer + main).
+21. **Nuova nomenclatura PLC** (`core.js` `isValidPlcFilename`, `PLC_FILENAME_PATTERN`), modellata
+    sul file di esempio `C0xxxxx-xxxxx PLC+HMI 2023-02-10 Cognome.zap16`: `C0` + 5 cifre che
+    iniziano col codice commessa (es. `C028401`), `-` + 5 cifre, ` PLC+HMI `, data reale
+    `YYYY-MM-DD`, ` ` + cognome (iniziale maiuscola, poi minuscole), estensione libera; tutto il
+    resto identico. Controllo **per file**: l'avviso elenca ogni file non conforme anche se
+    accanto ce n'è uno valido. **Rinomina PLC libera**: il main non blocca più
+    (`INVALID_PLC_FILENAME` non è più lanciato); il renderer avvisa con "Rinomina comunque" /
+    "Correggi il nome" se il nome non rispetta la regola (il file resta segnalato).
+
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.
 - Cartella `tests/` citata in `package.json` ma assente dal repository.

@@ -258,18 +258,22 @@
                 var row = doc.createElement('li'); row.className = 'machine-folder-file-row';
                 var nameSpan = doc.createElement('span'); nameSpan.className = 'machine-folder-file-name'; text(nameSpan, file.name);
                 var input = doc.createElement('input'); input.type = 'text'; input.className = 'machine-folder-file-input';
-                input.value = file.suggested || file.name; input.setAttribute('aria-label', 'Nuovo nome per ' + file.name);
+                // Empty field: the user types the new name freely (no automatic proposal -- it
+                // was often wrong). The placeholder only recalls the folder's naming rule.
+                input.value = ''; input.setAttribute('aria-label', 'Nuovo nome per ' + file.name);
+                input.placeholder = entry.contentRule === 'plc-file' ? 'Scrivi il nuovo nome (es. ' + (job.code || 'C0000') + '01-00001 PLC+HMI 2026-12-03 Rossi.zap16)' : (entry.contentRule === 'schema-file' ? 'Scrivi il nuovo nome (.pdf, .sch o .sh)' : 'Scrivi il nuovo nome');
+                input.title = 'Nome attuale: ' + file.name;
                 var button = doc.createElement('button'); button.type = 'button'; button.className = 'button tiny secondary'; text(button, 'Rinomina');
                 button.addEventListener('click', async function () {
                     var targetName = (input.value || '').trim();
-                    if (!targetName || targetName === file.name) { message('info', 'Inserisci un nome diverso da quello attuale prima di confermare.'); return; }
-                    // Same PLC rule the main process re-checks (ipc-controller.js, INVALID_PLC_FILENAME):
-                    // checked here too only to give immediate feedback without a round-trip.
+                    if (!targetName || targetName === file.name) { message('info', 'Scrivi il nuovo nome (diverso da quello attuale) prima di confermare.'); input.focus(); return; }
+                    // PLC: free rename. If the new name does not follow the naming rule the user
+                    // is warned and may rename anyway (the file stays flagged in that case).
                     var core = typeof globalThis !== 'undefined' ? globalThis.FolderAnalyzerCore : null;
-                    if (entry.contentRule === 'plc-file' && core && typeof core.isValidPlcFilename === 'function' && job.code && !core.isValidPlcFilename(targetName, job.code)) {
-                        message('error', 'Il nuovo nome deve iniziare con ' + job.code + ' e contenere una data nel formato YYYY-MM-DD (es. ' + job.code + ' Programma 2026-12-02.zip).');
-                        input.focus();
-                        return;
+                    var plcValid = entry.contentRule !== 'plc-file' || !(core && typeof core.isValidPlcFilename === 'function') || core.isValidPlcFilename(targetName, job.code);
+                    if (!plcValid) {
+                        var goOn = await showActionConfirm({ title: 'Nome non conforme', intro: 'Il nuovo nome non rispetta la nomenclatura PLC: ' + (job.code || 'C0xxx') + 'xx-xxxxx PLC+HMI AAAA-MM-GG Cognome (x = cifre, Cognome con l’iniziale maiuscola). Rinominare comunque? Il file resterà segnalato.', items: ['“' + file.name + '”  →  “' + targetName + '”'], confirmLabel: 'Rinomina comunque', cancelLabel: 'Correggi il nome', danger: false });
+                        if (!goOn) { input.focus(); return; }
                     }
                     if (entry.contentRule === 'schema-file' && core && typeof core.isValidSchemaFilename === 'function' && !core.isValidSchemaFilename(targetName)) {
                         message('error', 'Il nuovo nome deve terminare con .pdf, .sch o .sh. Cambiare solo l’estensione non converte il file: assicurati che il contenuto sia davvero in quel formato.');
@@ -277,9 +281,17 @@
                         return;
                     }
                     var res = await runManualAction(job, 'rename-file', { folderRelative: folderRelative, oldName: file.name, targetName: targetName });
-                    // The new name passed the folder's rule (checked again by the main process),
-                    // so the folder now has a valid file and its warning no longer applies.
-                    if (res) await afterAction('File “' + file.name + '” rinominato in “' + targetName + '”.', { jobId: job.jobId, update: function (entries) { return entries.filter(function (e) { return !(e.status === 'content-warning' && e.contentRule === entry.contentRule && (e.actualPathSegments || []).join('\\') === folderRelative); }); } });
+                    // "Continua": a schema rename passed its rule, so the folder's warning goes away.
+                    // For PLC (checked per file) only this file leaves the list when its new name is
+                    // valid; with a non-conforming name it stays listed under the new name.
+                    if (res) await afterAction('File “' + file.name + '” rinominato in “' + targetName + '”.', { jobId: job.jobId, update: function (entries) {
+                        return entries.map(function (e) {
+                            if (!(e.status === 'content-warning' && e.contentRule === entry.contentRule && (e.actualPathSegments || []).join('\\') === folderRelative)) return e;
+                            if (entry.contentRule !== 'plc-file') return null;
+                            var files = (e.files || []).map(function (f) { return f && f.name === file.name ? (plcValid ? null : { name: targetName, suggested: null }) : f; }).filter(Boolean);
+                            return files.length ? Object.assign({}, e, { files: files }) : null;
+                        }).filter(Boolean);
+                    } });
                 });
                 row.appendChild(nameSpan); row.appendChild(input); row.appendChild(button); wrap.appendChild(row);
             });
