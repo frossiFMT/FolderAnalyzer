@@ -104,6 +104,12 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     solo il loro nome (percorso completo nel tooltip) e il badge tratteggiato "sottocartella".
     Stili `.extra-group-*` in `style.css`.
 
+17. **File di esempio del template in `10. Plc`** (`core.js` `isTemplateSampleFile`, regex
+    `^C\d*x{2,}`, es. "C0xxxx-xxxxx PLC+HMI 2023-02-10 Cognome.zap16"): mostra come va nominato
+    il progetto TIA Portal ed è sempre presente, quindi non viene mai segnalato né proposto per
+    la rinomina. Se nella cartella c'è solo il file di esempio, nessun avviso; se ci sono altri
+    file non validi, l'avviso elenca solo quelli; cartella vuota → avviso come prima.
+
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.
 - Cartella `tests/` citata in `package.json` ma assente dal repository.

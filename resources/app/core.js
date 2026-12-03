@@ -259,6 +259,15 @@
         return value.toUpperCase().indexOf(String(code || '').toUpperCase()) === 0 && hasIsoDateToken(value);
     }
 
+    /**
+     * Template sample files (e.g. "C0xxxx-xxxxx PLC+HMI 2023-02-10 Cognome.zap16" in 10. Plc):
+     * they show how a real file must be named and are always present, so they are neither
+     * flagged nor counted. Recognised by the placeholder job code ("C0xxx", "C0xxxx", ...).
+     */
+    function isTemplateSampleFile(filename) {
+        return /^C\d*x{2,}/i.test(String(filename == null ? '' : filename));
+    }
+
     function isValidSchemaFilename(filename) {
         var lower = String(filename == null ? '' : filename).toLowerCase();
         return SCHEMA_EXTENSIONS.some(function (extension) {
@@ -342,9 +351,12 @@
             var branchNode = targetMap[branchName];
             var plc = findChildByNormalizedName(branchNode, PLC_FOLDER);
             if (plc) {
-                var plcFiles = Array.isArray(plc.node && plc.node.containedFiles)
+                var allPlcFiles = Array.isArray(plc.node && plc.node.containedFiles)
                     ? plc.node.containedFiles : [];
-                if (!plcFiles.some(function (filename) { return isValidPlcFilename(filename, code); })) {
+                var plcFiles = allPlcFiles.filter(function (filename) { return !isTemplateSampleFile(filename); });
+                // Only the template sample file(s) in the folder: nothing to flag or rename.
+                var onlySample = allPlcFiles.length > 0 && plcFiles.length === 0;
+                if (!onlySample && !plcFiles.some(function (filename) { return isValidPlcFilename(filename, code); })) {
                     warnings.push(makeContentWarning(
                         branchName,
                         PLC_FOLDER,
@@ -901,6 +913,7 @@
         calculateMetrics: calculateMetrics,
         suggestPlcFilename: suggestPlcFilename,
         isValidPlcFilename: isValidPlcFilename,
+        isTemplateSampleFile: isTemplateSampleFile,
         isValidSchemaFilename: isValidSchemaFilename
     };
 }));
