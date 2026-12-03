@@ -22,6 +22,7 @@
     var MACHINE_DOCUMENTATION_FOLDER = '100. Documentazione';
     var PLC_FOLDER = '10. Plc';
     var SCHEMA_FOLDER = '50. Schema';
+    var DISPLAY_FOLDER = '40. Display';
     var SCHEMA_EXTENSIONS = ['.pdf', '.sch', '.sh'];
     var LEGACY_MACHINE_DOCUMENTATION_NUMBERS = {
         '110': '10',
@@ -264,15 +265,35 @@
      *   (first letter uppercase, then lowercase letters), optional extension.
      * Everything else must be identical to the sample (spaces, "PLC+HMI" case).
      */
-    var PLC_FILENAME_PATTERN = /^(C0\d{5}|\d{7})-\d{5} PLC\+HMI (\d{4})-(\d{2})-(\d{2}) \p{Lu}\p{Ll}+(?:\.[^.\s]+)?$/u;
+    // " PLC " alone (instead of " PLC+HMI ") is also valid: the HMI project is then a separate
+    // file in 40. Display with the same name and "HMI" in place of "PLC" (see hmiCompanionBase).
+    var PLC_FILENAME_PATTERN = /^(C0\d{5}|\d{7})-\d{5} (PLC\+HMI|PLC) (\d{4})-(\d{2})-(\d{2}) \p{Lu}\p{Ll}+(?:\.[^.\s]+)?$/u;
 
     function isValidPlcFilename(filename, code) {
         var match = PLC_FILENAME_PATTERN.exec(String(filename == null ? '' : filename));
         if (!match) return false;
         if (code && match[1].indexOf(String(code).toUpperCase()) !== 0) return false;
-        var year = Number(match[2]), month = Number(match[3]), day = Number(match[4]);
+        var year = Number(match[3]), month = Number(match[4]), day = Number(match[5]);
         var date = new Date(Date.UTC(year, month - 1, day));
         return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+    }
+
+    function stripExtension(filename) {
+        var value = String(filename == null ? '' : filename);
+        var dot = value.lastIndexOf('.');
+        return dot > 0 ? value.slice(0, dot) : value;
+    }
+
+    /**
+     * For a valid PLC-only file ("C012101-16180 PLC 2023-09-25 Feccia.zip") the name, without
+     * extension, the HMI file in 40. Display must have: "C012101-16180 HMI 2023-09-25 Feccia".
+     * null for "PLC+HMI" files (one project holds both) or files that are not valid.
+     */
+    function hmiCompanionBase(filename, code) {
+        if (!isValidPlcFilename(filename, code)) return null;
+        var match = PLC_FILENAME_PATTERN.exec(String(filename));
+        if (match[2] !== 'PLC') return null;
+        return stripExtension(filename).replace(' PLC ', ' HMI ');
     }
 
     /**
@@ -375,7 +396,7 @@
                 // Every real file must follow the naming rule: the warning lists each one
                 // that does not (valid files next to it do not hide it).
                 var badPlcFiles = plcFiles.filter(function (filename) { return !isValidPlcFilename(filename, code); });
-                var plcRule = code + 'xx-xxxxx PLC+HMI AAAA-MM-GG Cognome (x = cifre, Cognome con l’iniziale maiuscola)';
+                var plcRule = code + 'xx-xxxxx PLC+HMI (oppure PLC) AAAA-MM-GG Cognome (x = cifre, Cognome con l’iniziale maiuscola)';
                 if (!onlySample && (plcFiles.length === 0 || badPlcFiles.length > 0)) {
                     warnings.push(makeContentWarning(
                         branchName,
@@ -389,6 +410,32 @@
                             return { name: filename, suggested: null };
                         })
                     ));
+                }
+
+                // A PLC-only project needs its HMI project in 40. Display: same name with "HMI"
+                // in place of "PLC", any extension. Missing ones are a warning on 40. Display
+                // (accept/ignore it there); with no 40. Display at all, the folder is already
+                // reported as missing.
+                var display = findChildByNormalizedName(branchNode, DISPLAY_FOLDER);
+                if (display) {
+                    var displayBases = (Array.isArray(display.node && display.node.containedFiles) ? display.node.containedFiles : [])
+                        .map(function (filename) { return stripExtension(filename).toLowerCase(); });
+                    var missingHmi = plcFiles
+                        .map(function (filename) { return hmiCompanionBase(filename, code); })
+                        .filter(function (base) { return base && displayBases.indexOf(base.toLowerCase()) === -1; });
+                    if (missingHmi.length) {
+                        var listed = missingHmi.slice(0, 10).map(function (base) { return '“' + base + '”'; }).join(', ') +
+                            (missingHmi.length > 10 ? ' e altri ' + (missingHmi.length - 10) : '');
+                        warnings.push(makeContentWarning(
+                            branchName,
+                            DISPLAY_FOLDER,
+                            display.name,
+                            'hmi-file',
+                            (missingHmi.length === 1 ? 'Manca il file HMI' : 'Mancano ' + missingHmi.length + ' file HMI') +
+                                ' corrispondente al progetto solo PLC in 10. Plc: ' + listed + ' (qualsiasi estensione).',
+                            []
+                        ));
+                    }
                 }
             }
 
@@ -948,6 +995,7 @@
         suggestPlcFilename: suggestPlcFilename,
         isValidPlcFilename: isValidPlcFilename,
         isTemplateSampleFile: isTemplateSampleFile,
+        hmiCompanionBase: hmiCompanionBase,
         OBSOLETE_MASTER_ROLE: OBSOLETE_MASTER_ROLE,
         isValidSchemaFilename: isValidSchemaFilename
     };

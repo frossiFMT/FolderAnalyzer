@@ -168,6 +168,15 @@ commessa con un template e propone/applica correzioni. Interfaccia e messaggi in
     le cartelle di primo livello che non sono commesse vengono elencate ma **non lette**
     (`scanner.js`, opzione `shouldDescend({path, depth})`).
 
+27. **Progetto solo PLC → file HMI in `40. Display`** (`core.js`): `PLC_FILENAME_PATTERN` accetta
+    ` PLC+HMI ` oppure ` PLC `. Per ogni file valido "solo PLC" in `10. Plc`, `hmiCompanionBase`
+    ricava il nome atteso (senza estensione, ` PLC ` → ` HMI `); se in `40. Display` (file
+    diretti, confronto senza maiuscole ed estensione) non c'è, `validateRequiredFiles` crea un
+    `content-warning` con `contentRule: 'hmi-file'` sulla cartella `40. Display`, `files: []`
+    (niente rinomina) e i nomi mancanti nel `detail` (mostrato nella riga e nel PDF). Si
+    accetta/ignora come gli altri avvisi. Senza `40. Display` nessun avviso (è già "missing").
+    `authoritative-planner.js` ammette `hmi-file`.
+
 ## Da fare / idee
 - Scansione parallela: inutile finché l'helper nativo è sequenziale.
 - Cartella `tests/` citata in `package.json` ma assente dal repository.

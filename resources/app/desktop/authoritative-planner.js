@@ -57,7 +57,7 @@ function comparisonEntry(entry) {
     }
     const contentWarning = entry.status === 'content-warning';
     if (contentWarning) {
-        if (entry.type !== 'content-validation' || entry.role !== 'content' || !['plc-file', 'schema-file'].includes(entry.contentRule) || typeof entry.detail !== 'string' || !entry.detail.trim() || entry.detail.length > 1000 || /[\u0000-\u001F\u007F-\u009F]/.test(entry.detail)) fail('INVALID_COMPARISON_ENTRY');
+        if (entry.type !== 'content-validation' || entry.role !== 'content' || !['plc-file', 'schema-file', 'hmi-file'].includes(entry.contentRule) || typeof entry.detail !== 'string' || !entry.detail.trim() || entry.detail.length > 1000 || /[\u0000-\u001F\u007F-\u009F]/.test(entry.detail)) fail('INVALID_COMPARISON_ENTRY');
         // Every current, non-conforming file in this folder (see core.js's makeContentWarning),
         // each with an optional editable rename suggestion -- powers the in-app "rename file"
         // manual action (ipc-controller.js's CHANNELS.manualAction, 'rename-file'). Re-validated

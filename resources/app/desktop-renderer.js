@@ -143,7 +143,9 @@
             var detail = labels[entry.status] || entry.status || 'Esito';
             if (isObsoleteMaster(entry)) detail = 'Presente e non necessaria – da togliere (non conta nella conformità)';
             if (entry.renameTo) detail += ': ' + entry.renameTo;
-            if (entry.contentRule) detail += ' · avviso file: ' + entry.contentRule;
+            // HMI: nothing to rename in 40. Display, so the row says which file is missing.
+            if (entry.contentRule === 'hmi-file' && entry.detail) detail += ' · ' + entry.detail;
+            else if (entry.contentRule) detail += ' · avviso file: ' + entry.contentRule;
             // Direct files of an extra folder (core.js's appendExtraTree): flagged in the row so
             // they're not lost when the folder gets deleted; "Sposta file" moves them.
             if (entry.status === 'extra' && Array.isArray(entry.containedFiles) && entry.containedFiles.length) {
@@ -297,7 +299,7 @@
                     var core = typeof globalThis !== 'undefined' ? globalThis.FolderAnalyzerCore : null;
                     var plcValid = entry.contentRule !== 'plc-file' || !(core && typeof core.isValidPlcFilename === 'function') || core.isValidPlcFilename(targetName, job.code);
                     if (!plcValid) {
-                        var goOn = await showActionConfirm({ title: 'Nome non conforme', intro: 'Il nuovo nome non rispetta la nomenclatura PLC: ' + (job.code || 'C0xxx') + 'xx-xxxxx PLC+HMI AAAA-MM-GG Cognome (x = cifre, Cognome con l’iniziale maiuscola). Rinominare comunque? Il file resterà segnalato.', items: ['“' + file.name + '”  →  “' + targetName + '”'], confirmLabel: 'Rinomina comunque', cancelLabel: 'Correggi il nome', danger: false });
+                        var goOn = await showActionConfirm({ title: 'Nome non conforme', intro: 'Il nuovo nome non rispetta la nomenclatura PLC: ' + (job.code || 'C0xxx') + 'xx-xxxxx PLC+HMI (oppure PLC) AAAA-MM-GG Cognome (x = cifre, Cognome con l’iniziale maiuscola). Rinominare comunque? Il file resterà segnalato.', items: ['“' + file.name + '”  →  “' + targetName + '”'], confirmLabel: 'Rinomina comunque', cancelLabel: 'Correggi il nome', danger: false });
                         if (!goOn) { input.focus(); return; }
                     }
                     if (entry.contentRule === 'schema-file' && core && typeof core.isValidSchemaFilename === 'function' && !core.isValidSchemaFilename(targetName)) {

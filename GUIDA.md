@@ -1,125 +1,231 @@
-# FolderAnalyzer Build 6
+# FolderAnalyzer — Manuale utente
 
-## A cosa serve
+FolderAnalyzer controlla che le cartelle delle commesse rispettino la struttura del template
+aziendale, segnala cosa non va e aiuta a correggerlo. Lavora sul PC e sulle cartelle di rete
+che scegli tu: non invia dati da nessuna parte.
 
-FolderAnalyzer confronta una o più commesse con un template aziendale. L'analisi è in sola lettura. L'allineamento usa un adattatore nativo Windows e modifica soltanto le cartelle gestite.
+- L'**analisi** legge soltanto: non modifica nulla.
+- Le **correzioni** avvengono solo quando premi un pulsante e confermi.
 
-L'app lavora in locale. Non invia file o risultati in rete. Può accedere a una condivisione soltanto quando l'utente la seleziona.
+---
 
-## Avvio del pacchetto
+## 1. Avvio
 
-Il pacchetto richiede Windows 10 o Windows 11 a 64 bit.
+Serve Windows 10 o 11 a 64 bit.
 
-1. Estrai per intero `FolderAnalyzer.zip`.
-2. Apri la cartella estratta `FolderAnalyzer`.
-3. Avvia `FolderAnalyzer.exe`.
+1. Estrai per intero lo zip `FolderAnalyzer.zip` in una cartella (non avviare il programma da
+   dentro lo zip).
+2. Apri la cartella estratta e avvia `FolderAnalyzer.exe`.
 
-Non avviare l'eseguibile direttamente dallo ZIP. Non separarlo dalle cartelle `resources` e `locales`. Il pacchetto include il runtime e non richiede Node.js, npm o Python. L'eseguibile non ha una firma digitale. Windows può quindi mostrare un avviso SmartScreen.
+La finestra si apre a schermo intero. Il pulsante **Modalità scura** in alto cambia i colori.
 
-## Scelta delle cartelle
+> Windows può mostrare un avviso SmartScreen perché il programma non è firmato: è normale.
 
-L'interfaccia assegna due ruoli distinti:
+---
 
-- **Template aziendale**: seleziona `Template` oppure direttamente `_C0xxx cliente generico`.
-- **Cartelle da controllare**: seleziona una singola commessa, per esempio `C0000`, oppure una cartella che contiene più commesse.
+## 2. Scegliere le cartelle
 
-L'app riconosce la modalità singola o contenitore. Una nuova selezione rende non valida l'analisi precedente. Prima di allineare, esegui l'analisi della selezione corrente.
+Nella sezione **Confronta le cartelle con il template** ci sono due riquadri.
 
-Nella radice della commessa l'app gestisce le cartelle che iniziano con `C` e la cartella modello `_C0xxx…`. Le altre restano fuori dall'allineamento.
+1. **Template aziendale** → **Scegli template**: seleziona la cartella `Template` oppure
+   direttamente `_C0xxx cliente generico`. Puoi anche trascinare la cartella nel riquadro.
+2. **Cartelle da controllare** → **Scegli cartella**: puoi scegliere
+   - **una commessa sola**, per esempio `C0284 - 02 SALIS`;
+   - **una cartella che contiene più commesse**, per esempio un intero archivio.
 
-## Analisi
+L'app capisce da sola quale dei due casi è.
 
-L'analisi non scrive nel file system. Mostra conformità, elementi conformi, mancanti, extra, possibili rinomine e avvisi sui file. Il pannello mostra totale, commessa attiva, completate, fallite, tempo trascorso, attività corrente ed ETA quando calcolabile.
+### Quali cartelle sono commesse
 
-Gli avvisi sui file conservano il dettaglio nel pannello della commessa selezionata. Restano indicazioni da controllare e non avviano modifiche automatiche.
+Una cartella è una commessa se il nome inizia con:
 
-Durante l'analisi viene calcolato anche il report **50. Schema**, senza cambiare la vista delle commesse. Per ogni sottocommessa, il controllo cerca la cartella diretta con nome esatto `50. Schema`. La cartella deve contenere direttamente almeno un file `.pdf` o `.sch`, senza distinzione tra maiuscole e minuscole. I file presenti soltanto nelle sottocartelle non sono validi. Anche `.sh` non è valido. Altre cartelle, per esempio `Schemi vecchi`, non cambiano il risultato.
+- `C` + 4 cifre, per esempio `C0005 - AZERSUN - AZERBAIJAN`;
+- oppure 5 cifre, per esempio `06082 Depal Vasi - Citres IT`.
 
-Il report completo non viene mostrato nella pagina. Il solo comando visibile è **Salva report TXT**, nella riga delle azioni esistente. Il file indica separatamente la cartella mancante e la cartella priva di un file valido. Viene creato soltanto dopo una scelta esplicita e usa percorsi relativi. È possibile salvare anche un report senza anomalie.
+In un archivio le altre cartelle (per esempio `_scartare`, `Documenti vari`) **non vengono
+aperte né analizzate**.
 
-Se cambi una selezione mentre il dialogo di salvataggio è aperto, l'app annulla il salvataggio. In questo caso non scrive il report precedente.
+---
 
-Gli elementi extra richiedono una verifica manuale. La Build 6 non li elimina automaticamente. L'esportazione JSON e i filtri del risultato non sono disponibili nell'interfaccia desktop.
+## 3. Analisi
 
-## Allineamento
+Premi **Avvia analisi**. Durante l'analisi un riquadro mostra l'avanzamento: commessa in
+corso, completate, tempo trascorso. **Annulla operazione** ferma l'analisi alla fine della
+commessa in corso.
 
-Dopo l'analisi, **Allinea struttura** opera soltanto sulla commessa selezionata. **Allinea tutte le commesse** applica invece le azioni sicure a tutto il contenitore. I pulsanti diventano disponibili quando il piano contiene almeno un'azione automatica. L'app può:
+> Su un archivio grande in rete l'analisi può richiedere molto tempo (indicativamente alcuni
+> minuti ogni 10.000 tra file e cartelle). Puoi analizzare anche una parte dell'archivio.
 
-- creare una cartella mancante senza sostituire una cartella già presente
-- spostare o rinominare una cartella senza sostituire la destinazione
-- rinominare la cartella radice di una commessa, in modalità contenitore, quando questa è l'unica modifica prevista per quella commessa
-- unire in modo controllato il contenuto di una sorgente in una destinazione esistente
-- rimuovere la sorgente soltanto quando è vuota e ha ancora l'identità attesa
+### Cosa controlla
 
-L'app non applica una rimozione generale degli extra. Durante un merge, la rimozione riguarda soltanto la sorgente rimasta vuota dopo gli spostamenti completati.
+| Elemento | Regola |
+|---|---|
+| Documentazione | Deve esistere `CODICE - Documentazione D'impianto` (es. `C0284 - Documentazione D'impianto`), con le sottocartelle del template. |
+| Rete | Deve esistere `CODICE-00 Rete` (es. `C0284-00 Rete`). |
+| Cartelle macchina | Le cartelle `CODICE-01 …`, `CODICE-02 …` devono avere le sottocartelle previste dal template. |
+| `10. Plc` | Ogni file deve chiamarsi come `C0xxxxx-xxxxx PLC+HMI 2023-02-10 Cognome` (vedi sotto). |
+| `40. Display` | Per ogni progetto **solo PLC** in `10. Plc` deve esserci il file HMI con lo stesso nome (vedi sotto). |
+| `50. Schema` | Deve contenere almeno un file `.pdf`, `.sch` o `.sh` (direttamente, non in sottocartelle). |
+| Nome della commessa | Formato `CODICE - DESCRIZIONE IN MAIUSCOLO`. |
 
-Per l'allineamento, una directory coinvolta non può superare 512 voci. Se supera il limite, la commessa non viene modificata e l'app segnala `DIRECTORY_ENTRY_LIMIT_512`.
+**Nome dei file PLC** (progetto TIA Portal), sul modello `C0xxxxx-xxxxx PLC+HMI 2023-02-10 Cognome.zap16`:
 
-### Controlli di sicurezza
+- al posto delle `x` ci vanno **cifre**: le prime iniziano con il codice della commessa
+  (es. `C028401-00001`);
+- poi ` PLC+HMI ` scritto esattamente così, oppure solo ` PLC ` se il progetto HMI è separato;
+- una **data vera** nel formato `AAAA-MM-GG`;
+- il **cognome** con l'iniziale maiuscola e il resto minuscolo;
+- l'estensione può essere qualsiasi (`.zap16`, `.zap17`, …).
 
-Prima della prima modifica l'app verifica sulla radice selezionata le primitive native richieste. Queste comprendono creazione e spostamento atomico senza sostituzione, verifica dell'identità, sincronizzazione su disco e scrittura durevole di ricevute e registro.
+Esempio corretto: `C028401-00001 PLC+HMI 2026-12-03 Rossi.zap16`.
 
-Se una capacità manca, l'intero allineamento si arresta prima di qualsiasi modifica. Se un elemento compare dopo il controllo, l'operazione atomica non lo sovrascrive. La commessa entra in conflitto, conserva una ricevuta durevole e termina quella mutazione.
+**Progetto solo PLC.** Se in `10. Plc` c'è un file come `C012101-16180 PLC 2023-09-25 Feccia.zip`,
+in `40. Display` deve esserci il file con lo stesso nome e `HMI` al posto di `PLC`, per esempio
+`C012101-16180 HMI 2023-09-25 Feccia.zap16` (l'estensione può essere diversa). Se manca, la
+cartella `40. Display` riceve un **avviso**: puoi accettarlo o ignorarlo se va bene così.
 
-### Ripresa e registro
+**Non vengono mai segnalati:**
 
-Ogni allineamento salva ricevute durevoli per le fasi della commessa. Se l'app viene interrotta durante un merge, un nuovo tentativo riprende in modo idempotente e non duplica gli spostamenti già registrati.
+- il file di esempio del template (`C0xxxxx-xxxxx PLC+HMI 2023-02-10 Cognome…`);
+- il file **Regole di Nomenclatura** (anche scritto "Regole Nomenclatura");
+- la cartella `_C0xxx-xx Master Directory Macchina` come mancante: esiste solo nel template
+  come modello delle cartelle macchina.
 
-Il registro si chiama `.folder-analyzer-audit.csv`:
+---
 
-- nella modalità singola viene salvato nella radice della commessa
-- nella modalità contenitore viene salvato nella radice selezionata
+## 4. Leggere i risultati
 
-Le righe completate vengono aggiunte una sola volta. I campi che un foglio di calcolo potrebbe interpretare come formule vengono neutralizzati.
+### Le schede delle commesse
 
-### Annullamento e avanzamento
+Ogni commessa ha una scheda con **Conformità** (percentuale), **Mancanti**, **Extra**,
+**Rinomina** e **Avvisi file**. Una commessa al **100%** ha la scheda **verde**.
+Clicca una scheda per vederne il dettaglio. Con più commesse, la **Vista aggregata** riassume
+tutte le commesse in una tabella.
 
-**Annulla operazione** richiede l'arresto tra una commessa e la successiva. L'app non interrompe una singola mutazione a metà. Il riepilogo e il registro conservano quanto è già completato e indicano ciò che resta.
+### Le voci del dettaglio
 
-Analisi e allineamento hanno pannelli distinti. Mostrano totale, attiva, completate, fallite, trascorso, attività corrente ed ETA quando disponibile.
+| Etichetta | Significato |
+|---|---|
+| **missing** | Cartella prevista dal template ma assente. |
+| **extra** | Cartella non prevista. Le sue sottocartelle compaiono sotto, rientrate con `└─` ("sottocartella"); il riepilogo dice quante sottocartelle e file contiene. Il pulsante ▾/▸ chiude o apre il gruppo. |
+| **rename-suggested** | Il nome è quasi giusto: viene proposto il nome corretto. |
+| **content-warning** | I file nella cartella non rispettano la regola (PLC o Schema). |
+| **da togliere** (arancione) | Una `_C0xxx-xx Master Directory Macchina` rimasta nella commessa: non serve più e va eliminata. **Non conta nella conformità.** |
 
-## Condivisioni SMB
+I filtri **Solo anomalie / Tutto / Mancanti / Extra / Avvisi file** e la casella di ricerca
+restringono l'elenco. Cliccando una riga si apre la cartella in Esplora risorse.
 
-Questa Build non è stata collaudata su una condivisione SMB reale perché nell'ambiente di prova non erano disponibili connessioni o condivisioni. Il tentativo verso un percorso UNC inesistente si è chiuso senza modifiche con `ACCESS_DENIED`.
+Il riquadro **Cartelle macchina** raggruppa le anomalie di ogni cartella `CODICE-01…`,
+`CODICE-02…`.
 
-Per una verifica ripetibile:
+---
 
-1. Usa una cartella di prova con accesso in lettura e scrittura.
-2. Apri PowerShell nella cartella del programma.
-3. Esegui `powershell -NoProfile -ExecutionPolicy Bypass -File Verifica-SMB.ps1 -Percorso "\\server\condivisione"`.
-4. Controlla che lo script riconosca il percorso UNC e una connessione SMB attiva.
-5. Usa dati sintetici e avvia prima l'analisi.
-6. Avvia l'allineamento solo se il controllo delle capacità riesce.
-7. In una prova dedicata crea un conflitto esterno e verifica che la destinazione non venga sostituita.
+## 5. Correggere
 
-Risultato atteso: se tutte le primitive sono disponibili, l'operazione procede e lascia ricevute e audit durevoli. In caso contrario l'app si arresta prima della prima modifica e indica la capacità mancante.
+Ogni correzione chiede conferma prima di toccare il disco. Prima di modificare qualcosa l'app
+verifica che la cartella sia ancora quella vista dall'analisi; non sovrascrive mai un elemento
+già esistente.
 
-## Risoluzione dei problemi
+### Allineamento automatico
 
-### L'app non parte
+- **Allinea struttura**: crea le cartelle mancanti e applica le rinomine sicure della commessa
+  selezionata.
+- **Allinea tutte le commesse**: lo stesso per tutte le commesse analizzate.
 
-- Estrai tutto l'archivio in una cartella scrivibile.
-- Verifica che `resources`, `locales` e `FolderAnalyzer.exe` siano insieme.
-- Se SmartScreen mostra un avviso, verifica origine e hash prima di eseguire il file.
+Prima di procedere compare l'elenco delle operazioni: controlla e premi **Conferma e allinea**.
+Gli elementi extra **non** vengono mai toccati in automatico.
 
-### La selezione non è valida
+### Rinominare una cartella
 
-- Seleziona prima il template e poi il target.
-- Controlla il nome della commessa o il contenuto del contenitore.
-- Ripeti l'analisi dopo ogni cambio di selezione.
+Sulle righe con una rinomina proposta premi **Rinomina** e conferma.
 
-### L'allineamento non parte
+### Rinominare un file (PLC / Schema)
 
-- `ACCESS_DENIED` indica un problema di accesso o un percorso non disponibile.
-- I nomi italiani e Unicode, per esempio `caffè`, `perché` e `più`, sono supportati dal collegamento con il componente nativo. Il protocollo usa UTF-8 senza BOM.
-- Quando Windows restituisce un errore noto, l'interfaccia mostra un messaggio italiano utile senza esporre percorsi o identificativi interni. Gli errori non riconosciuti restano generici e bloccano l'operazione.
-- `DIRECTORY_ENTRY_LIMIT_512` indica che una directory supera il limite.
-- Un errore di capacità atomica indica che il file system non offre una primitiva richiesta. Il controllo non può essere aggirato.
+Nel riquadro **Cartelle macchina**, sotto l'avviso, ogni file non conforme ha un campo vuoto:
+scrivi il nuovo nome e premi **Rinomina**.
 
-### Una commessa è in conflitto
+- In `10. Plc` puoi scrivere il nome che vuoi. Se non rispetta la regola l'app te lo dice:
+  **Rinomina comunque** (il file resterà segnalato) oppure **Correggi il nome**.
+- In `50. Schema` il nuovo nome deve finire con `.pdf`, `.sch` o `.sh`.
 
-Non rimuovere le ricevute. Controlla la destinazione e `.folder-analyzer-audit.csv`, risolvi manualmente l'elemento esterno e ripeti l'analisi. Il nuovo tentativo riprende soltanto le fasi non completate.
+### Spostare il contenuto di una cartella extra
 
-## Verifica del pacchetto
+Sulla riga della cartella extra principale:
 
-`SHA256SUMS.txt` contiene gli hash dei file inclusi. `BUILD6-MANIFEST.json` descrive versione, piattaforma e componenti. Usa questi file per verificare la copia.
+1. scegli la destinazione da **Sposta contenuto in…** (solo cartelle corrette della stessa
+   commessa);
+2. premi **Sposta N cartelle e M file** e conferma.
+
+Si spostano i **file** che stanno direttamente nella cartella e le **sottocartelle intere**,
+con tutto il loro contenuto, senza scendere più in basso. Un elemento con lo stesso nome già
+presente nella destinazione viene saltato e indicato nell'esito. La cartella extra resta (anche
+se vuota): la elimini dopo.
+
+> Una sottocartella spostata dentro una cartella del template, se il template non la prevede,
+> alla prossima analisi verrà segnalata come extra lì.
+
+### Eliminare cartelle extra
+
+Spunta le caselle sulle righe extra (o **Seleziona tutti gli extra**) e premi
+**Elimina selezionati**. **L'eliminazione è definitiva**: controlla bene prima di confermare.
+
+### Ignorare una correzione
+
+Il pulsante **Ignora** su una riga dice all'app di non considerare più quella correzione:
+
+- non compare più tra le anomalie;
+- non conta nella conformità (che quindi sale);
+- "Allinea" non la applica.
+
+Per i file: spunta gli avvisi (o **Seleziona tutti gli avvisi**) e premi
+**Accetta selezionati**.
+
+Le scelte restano salvate. Per annullarle apri **Correzioni ignorate e avvisi accettati** in
+fondo al dettaglio e premi **Ripristina**.
+
+### Dopo ogni modifica: ricalcolare o continuare
+
+Dopo ogni operazione compare una finestra:
+
+- **Ricalcola ora**: rifà l'analisi e mostra i risultati aggiornati;
+- **Continua le modifiche**: aggiorna subito la tabella senza rileggere il disco, così puoi
+  fare altre correzioni. I risultati sono **provvisori** finché non premi **Avvia analisi**.
+  Con risultati provvisori, "Allinea" rifà prima l'analisi da solo.
+
+---
+
+## 6. Report PDF
+
+Dopo un'analisi completata premi **Salva report PDF** e scegli dove salvarlo. Il report
+contiene:
+
+- data, cartella analizzata e template;
+- il riepilogo di tutte le commesse (in verde quelle al 100%);
+- per ogni commessa: cartelle da togliere, mancanti, extra (con numero di sottocartelle e
+  file), rinomine proposte e avvisi sui file con i nomi dei file non conformi.
+
+Riporta gli stessi dati visibili nell'app, senza le correzioni ignorate e gli avvisi accettati.
+Se hai scelto "Continua le modifiche", il report usa l'ultima analisi completa: premi prima
+**Avvia analisi** per un report aggiornato.
+
+---
+
+## 7. Problemi frequenti
+
+| Messaggio / problema | Cosa fare |
+|---|---|
+| L'app non parte | Estrai tutto lo zip in una cartella scrivibile e verifica che `FolderAnalyzer.exe`, `resources` e `locales` siano insieme. |
+| "Carica prima il template" | Scegli il template prima delle cartelle da controllare. |
+| Nessuna commessa trovata | La cartella scelta non contiene cartelle che iniziano con `C`+4 cifre o con 5 cifre. |
+| "Risultati provvisori" | Hai scelto "Continua le modifiche": premi **Avvia analisi** per rileggere il disco. |
+| "Windows non consente l'accesso richiesto" | Mancano i permessi sulla cartella o il percorso di rete non è raggiungibile. |
+| "Collisione: esiste già un elemento…" | Nella destinazione c'è già un elemento con quel nome: l'app non sovrascrive. Sistemalo a mano e rifai l'analisi. |
+| Una commessa resta in conflitto dopo "Allinea" | Non cancellare le ricevute (`.folder-analyzer-recovery`): controlla la cartella e il registro `.folder-analyzer-audit.csv`, risolvi a mano e ripeti l'analisi. |
+
+### File creati dall'app
+
+- `.folder-analyzer-audit.csv`: registro delle modifiche fatte da "Allinea" (nella commessa o
+  nella cartella scelta).
+- `.folder-analyzer-recovery`: ricevute per riprendere un allineamento interrotto.
+
+Queste cartelle e file non vengono mai segnalati come anomalie.
